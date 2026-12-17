@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,11 +32,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +60,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.qzxy.hotwater.DashboardSnapshot
+import cn.qzxy.hotwater.floors
+import cn.qzxy.hotwater.forFloor
 import cn.qzxy.hotwater.designsystem.component.GlassPressable
 import cn.qzxy.hotwater.designsystem.motion.rememberMotionEnabled
 import cn.qzxy.hotwater.designsystem.theme.GlassMaterial
@@ -75,6 +82,12 @@ fun OperationsPage(
     onOpenRecharge: () -> Unit,
     onOpenNearbyDevices: () -> Unit,
     previewAnimation: Boolean = false,
+    useCodeMode: Boolean = false,
+    onUseCodeModeChange: ((Boolean) -> Unit)? = null,
+    onRefreshBath: (() -> Unit)? = null,
+    bathState: cn.qzxy.hotwater.BathState? = null,
+    onOpenBath: (() -> Unit)? = null,
+    onSelectFloor: ((Int?) -> Unit)? = null,
 ) {
     val tokens = LocalGlassTokens.current
 
@@ -90,17 +103,20 @@ fun OperationsPage(
                 onRefreshBalance = onRefreshBalance,
                 onOpenRecharge = onOpenRecharge,
                 onOpenNearbyDevices = onOpenNearbyDevices,
+                useCodeMode = useCodeMode,
+                onUseCodeModeChange = onUseCodeModeChange,
             )
         }
 
-        // 圆形开/关按钮
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(312.dp),
-                contentAlignment = Alignment.Center
-            ) {
+        // 圆形开/关按钮：使用码模式下隐藏，避免误触开阀
+        if (!useCodeMode) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(312.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                 val buttonColor = if (snapshot?.hasCachedOrder == true) tokens.accentError else tokens.accentPrimary
 
                 val powerShape = RoundedCornerShape(cn.qzxy.hotwater.designsystem.theme.LocalThemeGeometry.current.powerCorner * 1.3f)
@@ -122,12 +138,25 @@ fun OperationsPage(
                     LoadingRing(color = buttonColor)
                 }
 
-                // 主按钮
-                ToggleButton(
-                    isCloseMode = snapshot?.hasCachedOrder == true,
-                    busy = busy,
-                    enabled = !busy,
-                    onToggle = onToggle,
+                    // 主按钮
+                    ToggleButton(
+                        isCloseMode = snapshot?.hasCachedOrder == true,
+                        busy = busy,
+                        enabled = !busy,
+                        onToggle = onToggle,
+                    )
+                }
+            }
+        }
+
+        // 使用码模式内容：使用码摘要 + 澡堂设备摘要
+        if (useCodeMode) {
+            item {
+                UseCodeModeContent(
+                    bathState = bathState,
+                    onOpenBath = onOpenBath,
+                    onRefreshBath = onRefreshBath,
+                    onSelectFloor = onSelectFloor,
                 )
             }
         }
@@ -140,12 +169,168 @@ fun OperationsPage(
 }
 
 @Composable
+private fun HomeModeSwitch(
+    useCodeMode: Boolean,
+    onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalGlassTokens.current
+    Row(
+        modifier = modifier
+            .height(34.dp)
+            .background(tokens.embeddedControlSurface.copy(alpha = 0.6f), RoundedCornerShape(17.dp))
+            .padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ModeSegment(
+            label = "使用码",
+            selected = useCodeMode,
+            onClick = { onChange(true) },
+            modifier = Modifier.weight(1f),
+        )
+        ModeSegment(
+            label = "热水开关",
+            selected = !useCodeMode,
+            onClick = { onChange(false) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun ModeSegment(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalGlassTokens.current
+    GlassPressable(
+        onClick = onClick,
+        selected = selected,
+        material = null,
+        cornerRadius = 14.dp,
+        modifier = modifier.height(28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) tokens.textPrimary else tokens.textSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
+private fun UseCodeModeContent(
+    bathState: cn.qzxy.hotwater.BathState?,
+    onOpenBath: (() -> Unit)?,
+    onRefreshBath: (() -> Unit)?,
+    onSelectFloor: ((Int?) -> Unit)?,
+) {
+    val tokens = LocalGlassTokens.current
+    val rank = bathState?.rank
+    val selectedFloor = bathState?.selectedFloor
+    val floors = rank?.floors().orEmpty()
+    val shownRank = rank?.forFloor(selectedFloor)
+    val room = bathState?.rooms?.firstOrNull { it.bathroomId == bathState.selectedBathroomId }
+    var floorMenuExpanded by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassMaterial(GlassMaterial.Panel, 24.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("澡堂设备", color = tokens.textSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            if (onRefreshBath != null) {
+                GlassPressable(
+                    onClick = onRefreshBath,
+                    enabled = bathState?.loading != true,
+                    material = GlassMaterial.EmbeddedControl,
+                    cornerRadius = 16.dp,
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Text("刷新", color = tokens.softButtonText, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp))
+                }
+            }
+        }
+        if (room != null) {
+            Text(room.bathroomName, color = tokens.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+        if (rank != null && floors.isNotEmpty() && onSelectFloor != null) {
+            val floorLabel = selectedFloor?.let { "${it}层" } ?: "全部楼层"
+            Box {
+                GlassPressable(
+                    onClick = { floorMenuExpanded = true },
+                    material = GlassMaterial.EmbeddedControl,
+                    cornerRadius = 14.dp,
+                    modifier = Modifier.height(40.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("楼层：$floorLabel", color = tokens.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Icon(Icons.Outlined.KeyboardArrowDown, null, tint = tokens.textSecondary, modifier = Modifier.size(18.dp))
+                    }
+                }
+                FilterMenu(
+                    expanded = floorMenuExpanded,
+                    onDismiss = { floorMenuExpanded = false },
+                    options = listOf<Int?>(null) + floors.map { it as Int? },
+                    label = { f -> f?.let { "${it}层" } ?: "全部楼层" },
+                    onSelected = { f ->
+                        floorMenuExpanded = false
+                        onSelectFloor(f)
+                    },
+                )
+            }
+        }
+        if (shownRank != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("空闲 ${shownRank.spareNumber}", color = tokens.accentSuccess, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("使用中 ${shownRank.usingNumber}", color = tokens.accentWarning, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(
+                text = (if (selectedFloor != null) "${selectedFloor}层 · " else "") + "共 ${shownRank.devices.size} 台设备",
+                color = tokens.textTertiary,
+                fontSize = 12.sp,
+            )
+            if (shownRank.devices.isNotEmpty()) {
+                cn.qzxy.hotwater.ui.BathDeviceGrid(shownRank.devices, Modifier.fillMaxWidth())
+            }
+        } else if (bathState?.loading == true) {
+            Text("正在加载浴室状态…", color = tokens.textSecondary, fontSize = 13.sp)
+        } else if (!bathState?.roomsError.isNullOrBlank()) {
+            Text(bathState?.roomsError ?: "", color = tokens.accentError, fontSize = 12.sp)
+        } else if (bathState?.loginRequired == true) {
+            Text("登录后查看楼号设备状态", color = tokens.textSecondary, fontSize = 13.sp)
+        }
+        if (onOpenBath != null) {
+            GlassPressable(
+                onClick = onOpenBath,
+                material = GlassMaterial.EmbeddedControl,
+                cornerRadius = 18.dp,
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+            ) {
+                Text("查看各层设备", color = tokens.softButtonText, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
 private fun BalanceCard(
     snapshot: DashboardSnapshot?,
     busy: Boolean,
     onRefreshBalance: () -> Unit,
     onOpenRecharge: () -> Unit,
     onOpenNearbyDevices: () -> Unit,
+    useCodeMode: Boolean = false,
+    onUseCodeModeChange: ((Boolean) -> Unit)? = null,
 ) {
     val tokens = LocalGlassTokens.current
 
@@ -206,26 +391,48 @@ private fun BalanceCard(
             )
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "设备：${snapshot?.deviceName ?: "热水设备待刷新"}",
-                color = tokens.textSecondary,
-                fontSize = 11.sp,
-                modifier = Modifier.weight(1f),
+        Spacer(modifier = Modifier.height(8.dp))
+        if (onUseCodeModeChange != null) {
+            HomeModeSwitch(
+                useCodeMode = useCodeMode,
+                onChange = onUseCodeModeChange,
+                modifier = Modifier.fillMaxWidth(),
             )
-            GlassPressable(
-                onClick = onOpenNearbyDevices,
-                enabled = !busy,
-                material = GlassMaterial.EmbeddedControl,
-                cornerRadius = 18.dp,
-                tokens = tokens.copy(embeddedControlSurface = tokens.softButtonSurface),
-                modifier = Modifier.height(36.dp),
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+        if (useCodeMode) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("切换设备", color = tokens.softButtonText, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp))
+                Text(
+                    text = "使用码模式不需要蓝牙、定位或绑定热水器",
+                    color = tokens.textSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "设备：${snapshot?.deviceName ?: "热水设备待刷新"}",
+                    color = tokens.textSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                GlassPressable(
+                    onClick = onOpenNearbyDevices,
+                    enabled = !busy,
+                    material = GlassMaterial.EmbeddedControl,
+                    cornerRadius = 18.dp,
+                    tokens = tokens.copy(embeddedControlSurface = tokens.softButtonSurface),
+                    modifier = Modifier.height(36.dp),
+                ) {
+                    Text("切换设备", color = tokens.softButtonText, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp))
+                }
             }
         }
         Spacer(modifier = Modifier.height(2.dp))

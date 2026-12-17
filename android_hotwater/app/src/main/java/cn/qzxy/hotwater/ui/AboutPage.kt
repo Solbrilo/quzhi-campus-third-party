@@ -163,6 +163,9 @@ internal fun MorePage(
     accountName: String = "",
     schoolName: String = "",
     onAccountSettings: (Boolean) -> Unit = {},
+    useCodeState: cn.qzxy.hotwater.UseCodeState = cn.qzxy.hotwater.UseCodeState(),
+    onLoadUseCode: () -> Unit = {},
+    onOpenUseCode: () -> Unit = {},
 ) {
     val pageStateHolder = rememberSaveableStateHolder()
     var showAbout by rememberSaveable { mutableStateOf(false) }
@@ -251,6 +254,9 @@ internal fun MorePage(
                             onOpenConfig = onOpenConfig,
                             onAbout = { showAbout = true }, accountName = accountName, schoolName = schoolName,
                             onAccountSettings = onAccountSettings,
+                            useCodeState = useCodeState,
+                            onLoadUseCode = onLoadUseCode,
+                            onOpenUseCode = onOpenUseCode,
                         )
 
                         MorePageDestination.FEEDBACK -> FeedbackPage()
@@ -371,8 +377,12 @@ private fun MoreOverviewPage(
     accountName: String,
     schoolName: String,
     onAccountSettings: (Boolean) -> Unit,
+    useCodeState: cn.qzxy.hotwater.UseCodeState = cn.qzxy.hotwater.UseCodeState(),
+    onLoadUseCode: () -> Unit = {},
+    onOpenUseCode: () -> Unit = {},
 ) {
     val tokens = LocalGlassTokens.current
+    androidx.compose.runtime.LaunchedEffect(loggedIn) { if (loggedIn) onLoadUseCode() }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         CollapsingGlassCard(header = {
             Text("账户信息", color = tokens.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -399,6 +409,54 @@ private fun MoreOverviewPage(
                     GlassPressable({ onAccountSettings(true) }, enabled = !accountBusy, cornerRadius = 16.dp,
                         modifier = Modifier.weight(1f), contentPadding = PaddingValues(12.dp)) {
                         Text("更换手机号", color = tokens.accentPrimary, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+
+        CollapsingGlassCard(header = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("使用码", color = tokens.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f))
+                if (loggedIn) {
+                    GlassPressable(
+                        onClick = onOpenUseCode,
+                        material = GlassMaterial.EmbeddedControl,
+                        cornerRadius = 16.dp,
+                        modifier = Modifier.height(38.dp),
+                    ) {
+                        Text("管理", color = tokens.accentPrimary, fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp))
+                    }
+                }
+            }
+        }) {
+            if (!loggedIn) {
+                Text("登录趣智校园后即可查看和管理使用码。", color = tokens.textSecondary, fontSize = 13.sp)
+            } else {
+                val code = useCodeState.info?.useCode
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = when {
+                                useCodeState.loading && code == null -> "正在加载…"
+                                code.isNullOrBlank() -> "还没有领取使用码"
+                                else -> code
+                            },
+                            color = tokens.textPrimary,
+                            fontSize = if (code.isNullOrBlank()) 15.sp else 28.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        useCodeState.info?.let { info ->
+                            Text(
+                                text = if (info.enabled) "已开启 · 在设备键盘输入 8 位码" else "已关闭",
+                                color = if (info.enabled) tokens.accentSuccess else tokens.accentWarning,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        useCodeState.error?.let { error ->
+                            Text(error, color = tokens.accentError, fontSize = 12.sp)
+                        }
                     }
                 }
             }
