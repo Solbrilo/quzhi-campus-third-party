@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -337,8 +338,9 @@ private fun DeviceGrid(devices: List<BathDevice>, modifier: Modifier = Modifier)
             ) {
                 row.forEach { device ->
                     val inUse = device.inUse
-                    val tint = if (inUse) tokens.textTertiary else tokens.accentPrimary
-                    val circle = if (inUse) tokens.textTertiary.copy(alpha = 0.22f) else tokens.accentPrimary.copy(alpha = 0.18f)
+                    // 空闲：实心亮蓝圆 + 白色图标，颜色凸显；使用中：灰色圆 + 灰图标，弱化显示
+                    val circle = if (inUse) tokens.textTertiary.copy(alpha = 0.22f) else tokens.accentPrimary
+                    val tint = if (inUse) tokens.textTertiary else Color.White
                     Column(
                         modifier = Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -357,9 +359,10 @@ private fun DeviceGrid(devices: List<BathDevice>, modifier: Modifier = Modifier)
                         }
                         Text(device.deviceName, color = tokens.textPrimary, fontSize = 13.sp)
                         Text(
-                            if (inUse) "使用中" else "空闲",
+                            text = if (inUse) "使用中" else "空闲",
                             color = if (inUse) tokens.textTertiary else tokens.accentPrimary,
                             fontSize = 10.sp,
+                            fontWeight = if (inUse) FontWeight.Normal else FontWeight.Bold,
                         )
                     }
                 }
