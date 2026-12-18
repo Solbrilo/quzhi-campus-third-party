@@ -131,6 +131,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun closeRecharge() = rechargeController.close()
     fun refreshRechargeBalance() = rechargeController.refreshBalance()
 
+    private val bathController = BathController(
+        scope = viewModelScope,
+        remote = HotWaterApi(),
+        onCredentialExpired = { showCredentialExpiryPrompt() },
+        preferredBathroomId = { HomeModePreferences.loadBathroomId(getApplication()) },
+        onBathroomSelected = { HomeModePreferences.saveBathroomId(getApplication(), it) },
+        preferredFloor = { HomeModePreferences.loadBathFloor(getApplication()) },
+        onFloorSelected = { HomeModePreferences.saveBathFloor(getApplication(), it) },
+    )
+    val bathState = bathController.state
+
+    private val useCodeController = UseCodeController(viewModelScope, HotWaterApi(), onCredentialExpired = { showCredentialExpiryPrompt() })
+    val useCodeState = useCodeController.state
+
+    /** Bath house status and use code only need a logged-in account, not a bound heater. */
+    fun loadBathStatus(force: Boolean = false) {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        bathController.load(store.loadConfig(), force)
+    }
+
+    fun selectBathRoom(bathroomId: Int) {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        bathController.select(store.loadConfig(), bathroomId)
+    }
+
+    /** Local floor filter shared by the bath page and the home card; null means all floors. */
+    fun selectBathFloor(floor: Int?) = bathController.selectFloor(floor)
+
+    /** Re-fetches the selected bath house's devices; used by the home card's refresh button. */
+    fun refreshSelectedBathRoom() {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        val config = store.loadConfig()
+        val selected = bathController.state.value.selectedBathroomId
+        if (selected != null && bathController.state.value.roomsLoaded) {
+            bathController.select(config, selected)
+        } else {
+            bathController.load(config, force = true)
+        }
+    }
+
+    fun loadUseCode(force: Boolean = false) {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        useCodeController.load(store.loadConfig(), force)
+    }
+
+    fun generateUseCode() {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        useCodeController.generate(store.loadConfig())
+    }
+
+    fun claimUseCode() {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        useCodeController.claim(store.loadConfig())
+    }
+
+    fun updateUseCodeStatus(status: Int) {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        useCodeController.setStatus(store.loadConfig(), status)
+    }
+
+    fun discardUseCodeCandidate() = useCodeController.discardCandidate()
+
     private val _accountProfile = MutableStateFlow(AccountProfile())
     val accountProfile = _accountProfile.asStateFlow()
     private val _accountAction = MutableStateFlow(AccountActionState())
@@ -269,6 +331,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@withDeviceControl
                 }
                 billsController.clear()
+                bathController.clear()
+                useCodeController.clear()
                 clearAccountWork()
                 messagesController.clear()
                 rechargeController.clear()
@@ -427,6 +491,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         store.saveConfig(prepared)
         billsController.bind(prepared)
+        bathController.bind(prepared)
+        useCodeController.bind(prepared)
         if (prepared.isComplete()) {
             // A complete imported/manual configuration is an explicit replacement for an expired
             // credential. Keep the user in the app and let the next request validate it normally.
@@ -848,6 +914,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val allStoresCleared = storeCleared && feedbackStoreCleared && messagesCleared
 
         billsController.clear()
+        bathController.clear()
+        useCodeController.clear()
         messagesController.clear()
         _smsCodeState.value = SmsCodeState()
         _nearbyDevices.value = emptyList()
@@ -1169,6 +1237,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         credentialExpirySkipped = false
         messagesController.clear()
         billsController.clear()
+        bathController.clear()
+        useCodeController.clear()
         cancelNearbyPairing()
         stopNearbyScan()
         activeStateSyncJob?.cancel()

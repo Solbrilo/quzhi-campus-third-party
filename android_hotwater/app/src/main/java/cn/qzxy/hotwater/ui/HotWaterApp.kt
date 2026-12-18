@@ -86,6 +86,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.qzxy.hotwater.AppUpdateCheckResult
+import cn.qzxy.hotwater.HomeMode
+import cn.qzxy.hotwater.HomeModePreferences
 import cn.qzxy.hotwater.AppUpdateDownloadProgress
 import cn.qzxy.hotwater.AppUpdateInfo
 import cn.qzxy.hotwater.AppUpdateInstallResult
@@ -167,6 +169,10 @@ fun HotWaterApp(
     var accountEditor by remember { mutableStateOf<Boolean?>(null) }
     var showLowBalanceDialog by remember { mutableStateOf(false) }
     var showDevicePicker by rememberSaveable { mutableStateOf(false) }
+    val appContext = LocalContext.current.applicationContext
+    var useCodeMode by remember { mutableStateOf(HomeModePreferences.loadHomeMode(appContext) == HomeMode.USE_CODE) }
+    var showBathPage by rememberSaveable { mutableStateOf(false) }
+    var showUseCodeSheet by remember { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateCheckResult by remember { mutableStateOf<AppUpdateCheckResult?>(null) }
     var releaseNotes by remember { mutableStateOf<List<AppReleaseNote>?>(null) }
@@ -215,8 +221,16 @@ fun HotWaterApp(
     val recharge by viewModel.rechargeState.collectAsStateWithLifecycle()
     val profile by viewModel.accountProfile.collectAsStateWithLifecycle()
     val accountActionState by viewModel.accountAction.collectAsStateWithLifecycle()
+    val bathState by viewModel.bathState.collectAsStateWithLifecycle()
+    val useCodeState by viewModel.useCodeState.collectAsStateWithLifecycle()
     LaunchedEffect(config.accountRequestKey(), currentScreen) {
         if (currentScreen == AppScreen.SETTINGS) viewModel.loadAccountProfile()
+    }
+    LaunchedEffect(useCodeMode, config.accountRequestKey(), credentialsExpired) {
+        if (useCodeMode && config.hasAccount() && !credentialsExpired) {
+            viewModel.loadBathStatus()
+            viewModel.loadUseCode()
+        }
     }
     LaunchedEffect(config.accountRequestKey()) { accountEditor = null }
     accountEditor?.let { changingPhone ->
@@ -271,6 +285,7 @@ fun HotWaterApp(
     }
 
     BackHandler(enabled = showConfig && !showMessages) { showConfig = false }
+    BackHandler(enabled = showBathPage) { showBathPage = false }
     BackHandler(enabled = showMessages) {
         if (selectedMessageRevision != null) selectedMessageRevision = null else showMessages = false
     }
@@ -570,6 +585,22 @@ fun HotWaterApp(
                                 viewModel.clearNearbyPairState()
                                 showDevicePicker = true
                             },
+                            useCodeMode = useCodeMode,
+                            onUseCodeModeChange = { next ->
+                                useCodeMode = next
+                                HomeModePreferences.saveHomeMode(appContext, if (next) HomeMode.USE_CODE else HomeMode.SWITCH)
+                                if (next) {
+                                    viewModel.loadBathStatus()
+                                    viewModel.loadUseCode()
+                                }
+                            },
+                            onRefreshBath = { viewModel.refreshSelectedBathRoom() },
+                            bathState = bathState,
+                            onOpenBath = {
+                                showBathPage = true
+                                viewModel.loadBathStatus()
+                            },
+                            onSelectFloor = { viewModel.selectBathFloor(it) },
                         )
                         AppScreen.RECORDS -> RecordsPage(
                             state = billsState,
@@ -610,6 +641,9 @@ fun HotWaterApp(
                             accountName = profile.name.ifBlank { cn.qzxy.hotwater.HotWaterConfig.maskMiddle(config.telephone, 3, 4) },
                             schoolName = profile.school,
                             onAccountSettings = { viewModel.resetAccountAction(); accountEditor = it },
+                            useCodeState = useCodeState,
+                            onLoadUseCode = { viewModel.loadUseCode() },
+                            onOpenUseCode = { showUseCodeSheet = true; viewModel.loadUseCode() },
                         )
                     }
                 }
@@ -720,6 +754,9 @@ fun HotWaterApp(
                             )
                         }
                 },
+                useCodeState = useCodeState,
+                onLoadUseCode = { viewModel.loadUseCode() },
+                onOpenUseCode = { showUseCodeSheet = true; viewModel.loadUseCode() },
                 onBack = { moreDestination = null },
                 modifier = Modifier
                     .fillMaxSize()
@@ -744,6 +781,56 @@ fun HotWaterApp(
                 }
             }
         }
+        }
+        AnimatedVisibility(
+            visible = showBathPage,
+            enter = subpageEnter(motionEnabled),
+            exit = subpageExit(motionEnabled),
+            label = "bath_page_visibility",
+        ) {
+            GlassPageSurface(solidBackground = true) {
+                Column(
+                    Modifier.fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                ) {
+                    BathPage(
+                        state = bathState,
+                        loggedIn = config.hasAccount() && !credentialsExpired,
+                        onBack = { showBathPage = false },
+                        onLoad = { force -> viewModel.loadBathStatus(force) },
+                        onRefresh = { viewModel.refreshSelectedBathRoom() },
+                        onSelectRoom = { viewModel.selectBathRoom(it) },
+                        onSelectFloor = { viewModel.selectBathFloor(it) },
+                        onLogin = {
+                            showBathPage = false
+                            onOpenLogin()
+                        },
+                        onUseCode = {
+                            showUseCodeSheet = true
+                            viewModel.loadUseCode()
+                        },
+                        useCodeLabel = useCodeState.info?.useCode?.takeIf { it.isNotBlank() } ?: "未领取",
+                    )
+                }
+            }
+        }
+        if (showUseCodeSheet) {
+            UseCodeSheet(
+                state = useCodeState,
+                loggedIn = config.hasAccount() && !credentialsExpired,
+                onDismiss = { showUseCodeSheet = false },
+                onRefresh = { viewModel.loadUseCode(true) },
+                onGenerate = { viewModel.generateUseCode() },
+                onClaim = { viewModel.claimUseCode() },
+                onDiscardCandidate = { viewModel.discardUseCodeCandidate() },
+                onSetStatus = { viewModel.updateUseCodeStatus(it) },
+                onLogin = {
+                    showUseCodeSheet = false
+                    showBathPage = false
+                    onOpenLogin()
+                },
+            )
         }
         AnimatedVisibility(
             visible = showMessages,
