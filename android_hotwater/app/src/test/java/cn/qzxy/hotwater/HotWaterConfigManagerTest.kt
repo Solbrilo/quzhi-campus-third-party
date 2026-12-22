@@ -5,6 +5,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HotWaterConfigManagerTest {
+    @Test fun accountOnlyCanRoundTripWithoutEnablingCommands() {
+        val account = HotWaterConfig(1, 2, 3, "login-code", "13800138000")
+        val json = HotWaterConfigManager.exportConfig(account)
+        json.remove("snCode")
+        val saved = HotWaterConfigManager.importConfig(json)
+        assertEquals(null, HotWaterConfigManager.validateConfig(saved))
+        assertTrue(saved.hasAccount())
+        assertTrue(!saved.isComplete())
+        assertTrue(saved.copy(snCode = "ABCDEF123456").isComplete())
+        assertEquals("缺少 loginCode", HotWaterConfigManager.validateConfig(saved.copy(loginCode = "")))
+    }
+
     @Test
     fun exportFileNameIsPortableAndDoesNotContainAccountData() {
         val fileName = HotWaterConfigManager.generateExportFileName()

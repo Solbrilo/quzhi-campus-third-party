@@ -137,16 +137,18 @@ fun Modifier.glassMaterial(
                     else if (resolved.canBlur) resolved.fallback else resolved.surface)
             },
         )
-    } else if (
-        resolved.canBlur &&
-        environment.blurAvailable
+    } else if (environment.blurAvailable && !environment.liquidAvailable &&
+        backdropBlurScale > 0f && (customCardBlur?.let { it > 0f } ?: (environment.glassIntensity > 0f))
     ) {
+        val radius = if (resolved.canBlur) resolved.blurRadius else (1f + environment.glassIntensity * 5f).dp
         Modifier.hazeEffect(state = environment.hazeState) {
-            blurEnabled = customCardBlur?.let { it > 0f } ?: (environment.glassIntensity > 0f)
-            blurRadius = (resolved.blurRadius * backdropBlurScale).coerceAtLeast(0.1.dp)
+            // Controls inside the foreground capture must never sample their own layer.
+            if (material != GlassMaterial.Floating && !sampleContent) canDrawArea = { it.zIndex == 0f }
+            blurEnabled = true
+            blurRadius = (radius * backdropBlurScale).coerceAtLeast(0.1.dp)
             noiseFactor = resolved.noiseFactor
             backgroundColor = tokens.meshBase
-            tints = listOf(HazeTint(resolved.surface))
+            tints = listOf(HazeTint(resolved.surface.withAlphaScale(liquidTintScale)))
             fallbackTint = HazeTint(resolved.fallback)
         }
     } else {

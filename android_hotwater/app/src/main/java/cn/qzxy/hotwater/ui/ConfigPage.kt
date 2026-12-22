@@ -1,5 +1,6 @@
 package cn.qzxy.hotwater.ui
 
+import cn.qzxy.hotwater.hasAccount
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -153,7 +154,6 @@ fun ConfigPage(
     val accountIdError = numericError(accountId, "accountId")
     val loginCodeError = requiredError(loginCode, "loginCode")
     val telephoneError = requiredError(telephone, "telephone")
-    val snCodeError = requiredError(snCode, "snCode")
     val nextActions = KeyboardActions(
         onNext = { focusManager.moveFocus(FocusDirection.Down) },
     )
@@ -302,9 +302,8 @@ fun ConfigPage(
                     snCode = it
                     snCodeDirty = true
                 },
-                label = "设备序列号",
-                placeholder = "snCode",
-                errorMessage = snCodeError,
+                label = "设备序列号（选填）",
+                placeholder = "使用码用户可留空",
                 focusRequester = snCodeFocus,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Ascii,
@@ -371,7 +370,6 @@ fun ConfigPage(
                         rawConfig.accountId == null -> accountIdFocus
                         rawConfig.loginCode.isBlank() -> loginCodeFocus
                         rawConfig.telephone.isBlank() -> telephoneFocus
-                        rawConfig.snCode.isBlank() -> snCodeFocus
                         else -> null
                     }
                     if (firstInvalidFocus != null) {
@@ -583,14 +581,14 @@ private const val ExportConfigLabel = "导出配置"
 private const val ImportConfigLabel = "导入配置"
 
 private fun buildConfigSummary(config: HotWaterConfig): String {
-    return if (config.isComplete()) {
+    return if (config.hasAccount()) {
         buildString {
             appendLine("配置已完成")
             appendLine("账号: ${HotWaterConfig.maskMiddle(config.telephone, 3, 4)}")
-            append("设备 snCode：已隐藏")
+            append(if (config.snCode.isBlank()) "未绑定设备，可使用键盘码用水" else "设备 snCode：已隐藏")
         }
     } else {
-        "还没完成配置。请填写上方所有字段后点击保存。"
+        "还没完成配置。请填写账号信息后点击保存。"
     }
 }
 

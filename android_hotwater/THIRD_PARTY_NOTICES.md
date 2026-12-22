@@ -1,3 +1,11 @@
+# Bath status and use codes
+
+Adapted from [dabai214109’s contribution in PR #2](https://github.com/Solbrilo/quzhi-campus-third-party/pull/2),
+including the Android API bindings, controllers and tests. The home mode selector, device grid,
+account isolation and confirmation flow are integrated with the existing app.
+Use-code policy, Bluetooth discovery and settlement handling also reference
+[LinYu v3.2.2](https://github.com/yehu-imei/linyu), under the MIT license below.
+
 # LinYu protocol reference
 
 SMS verification, nearby water-device discovery and server bill API integration were informed by

@@ -23,6 +23,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+internal fun billPeriods(closedAt: Long, startedAt: Long?): List<YearMonth> =
+    listOfNotNull(closedAt, startedAt).map {
+        YearMonth.from(java.time.Instant.ofEpochMilli(it).atZone(ZoneId.of("Asia/Shanghai")))
+    }.distinct()
+
 interface ServerBillRemoteDataSource {
     suspend fun billList(config: HotWaterConfig, month: String): JSONObject
 }
@@ -115,7 +120,10 @@ internal class ServerBillsController(
                                 month to Result.success(ServerBillParser.parse(remote.billList(config, month.toString()), month))
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (expired: CredentialExpiredException) { throw expired }
-                            catch (error: Exception) { month to Result.failure<List<ServerBill>>(error) }
+                            catch (error: Exception) {
+                                RecentDiagnostics.record(DiagnosticEvent.BILLS_ERROR)
+                                month to Result.failure<List<ServerBill>>(error)
+                            }
                         }
                     } }.awaitAll()
                 }
@@ -168,7 +176,7 @@ internal object ServerBillParser {
             val date = text(bill, "consumeDate")
             val dateTime = dateFormatters.firstNotNullOfOrNull { runCatching { LocalDateTime.parse(date, it) }.getOrNull() }
             val id = text(bill, "orderId")
-            val orderNo = text(bill, "orderNo").takeIf(String::isNotBlank)
+            val orderNo = text(bill, "orderNo").ifBlank { text(item, "orderNo") }.takeIf(String::isNotBlank)
             val description = text(bill, "description").ifBlank { "热水消费" }
             val waterMilliLiters = parseWaterMilliLiters(bill)
                 ?: if (bill !== item) parseWaterMilliLiters(item) else null

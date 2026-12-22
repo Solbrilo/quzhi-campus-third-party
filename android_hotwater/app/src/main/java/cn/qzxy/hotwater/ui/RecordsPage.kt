@@ -6,8 +6,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -385,17 +383,10 @@ private fun BillGroupSection(
             enter = expandVertically(
                 animationSpec = tween(durationMillis = expandDuration),
                 expandFrom = Alignment.Top,
-            ) + fadeIn(
-                animationSpec = tween(
-                    durationMillis = if (motionEnabled) 150 else 0,
-                    delayMillis = if (motionEnabled) 40 else 0,
-                ),
             ),
             exit = shrinkVertically(
                 animationSpec = tween(durationMillis = collapseDuration),
                 shrinkTowards = Alignment.Top,
-            ) + fadeOut(
-                animationSpec = tween(durationMillis = if (motionEnabled) 120 else 0),
             ),
         ) {
             Column(

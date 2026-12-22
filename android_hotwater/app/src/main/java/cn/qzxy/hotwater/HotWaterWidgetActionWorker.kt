@@ -71,6 +71,9 @@ class HotWaterWidgetActionWorker(
 
         val repository = HotWaterRepository(HotWaterApi(), store, expectedStateGeneration = stateGeneration)
         return try {
+            if (action != WidgetHotWaterAction.REFRESH && applicationContext.isOffline()) {
+                throw java.io.IOException(HotWaterUiText.offlineCommand(action == WidgetHotWaterAction.CLOSE))
+            }
             withTimeout(WidgetActionPolicy.OPERATION_TIMEOUT_MS) {
                 when (action) {
                     WidgetHotWaterAction.OPEN -> repository.open(config)

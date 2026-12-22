@@ -12,12 +12,7 @@ data class HotWaterConfig(
     val version: String = "",
 ) {
     fun isComplete(): Boolean {
-        return projectId != null &&
-            userId != null &&
-            accountId != null &&
-            loginCode.isNotBlank() &&
-            telephone.isNotBlank() &&
-            snCode.isNotBlank()
+        return hasAccount() && snCode.isNotBlank()
     }
 
     fun maskedSummary(): String {

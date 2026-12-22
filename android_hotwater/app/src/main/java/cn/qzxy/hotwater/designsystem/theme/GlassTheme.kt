@@ -131,8 +131,8 @@ private fun GlassThemeContent(
     val normalizedGlassIntensity = sanitizeGlassIntensity(glassIntensity)
     val view = LocalView.current
     val preferOpaqueMaterials = rememberPreferOpaqueMaterials()
-    val blurAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2 &&
-        view.isHardwareAccelerated &&
+    // Haze 1.6 also has a RenderScript blur backend for pre-RenderEffect devices.
+    val blurAvailable = view.isHardwareAccelerated &&
         !preferOpaqueMaterials &&
         (normalizedGlassIntensity > 0f || palette == ThemePalette.CUSTOM)
     val liquidAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && blurAvailable

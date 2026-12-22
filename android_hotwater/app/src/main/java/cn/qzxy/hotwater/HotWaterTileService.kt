@@ -79,6 +79,11 @@ class HotWaterTileService : TileService() {
 
         val shouldClose = !store.loadOrderNo().isNullOrBlank()
 
+        if (isOffline()) {
+            Toast.makeText(this, HotWaterUiText.offlineCommand(shouldClose), Toast.LENGTH_LONG).show()
+            return
+        }
+
         // 立即更新 UI 状态
         isOperating = true
         qsTile?.apply {
@@ -132,6 +137,7 @@ class HotWaterTileService : TileService() {
                         setSubtitleCompat(
                             when {
                                 shouldClose && result.outcome == OperationOutcome.PENDING -> "已受理，确认中"
+                                result.outcome == OperationOutcome.PENDING -> "等待确认"
                                 shouldClose -> "已关闭"
                                 else -> "已开启"
                             },

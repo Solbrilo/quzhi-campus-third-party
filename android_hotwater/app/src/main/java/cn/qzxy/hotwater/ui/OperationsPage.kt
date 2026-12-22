@@ -2,6 +2,16 @@ package cn.qzxy.hotwater.ui
 
 import cn.qzxy.hotwater.designsystem.theme.LocalThemePalette
 import cn.qzxy.hotwater.designsystem.theme.ThemePalette
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.scale
 import androidx.compose.animation.core.CubicBezierEasing
@@ -75,9 +85,15 @@ fun OperationsPage(
     onOpenRecharge: () -> Unit,
     onOpenNearbyDevices: () -> Unit,
     previewAnimation: Boolean = false,
+    bath: cn.qzxy.hotwater.BathState? = null,
+    onOpenBath: () -> Unit = {},
+    codeMode: Boolean = false,
+    onModeChange: (Boolean) -> Unit = {},
+    onOpenCode: () -> Unit = {},
+    onRefreshBath: () -> Unit = {},
+    onReceipt: (cn.qzxy.hotwater.CloseBalance) -> Unit = {},
+    onDeadline: () -> Unit = {},
 ) {
-    val tokens = LocalGlassTokens.current
-
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -90,45 +106,19 @@ fun OperationsPage(
                 onRefreshBalance = onRefreshBalance,
                 onOpenRecharge = onOpenRecharge,
                 onOpenNearbyDevices = onOpenNearbyDevices,
+                onReceipt = onReceipt,
+                onDeadline = onDeadline,
+                dual = bath != null,
+                codeMode = codeMode,
+                onModeChange = onModeChange,
+                onOpenCode = onOpenCode,
             )
         }
 
-        // 圆形开/关按钮
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(312.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                val buttonColor = if (snapshot?.hasCachedOrder == true) tokens.accentError else tokens.accentPrimary
-
-                val powerShape = RoundedCornerShape(cn.qzxy.hotwater.designsystem.theme.LocalThemeGeometry.current.powerCorner * 1.3f)
-                Box(Modifier.size(296.dp).background(tokens.powerOuterSurface, powerShape))
-                Box(Modifier.size(266.dp).background(tokens.powerInnerSurface, powerShape))
-                Canvas(Modifier.size(296.dp)) {
-                    val glow = if (snapshot?.hasCachedOrder == true) tokens.accentError else tokens.accentPrimary
-                    drawCircle(Brush.radialGradient(
-                        0f to Color.Transparent,
-                        0.69f to Color.Transparent,
-                        0.76f to glow.copy(alpha = 0.16f),
-                        0.86f to glow.copy(alpha = 0.04f),
-                        1f to Color.Transparent,
-                        radius = size.minDimension / 2f,
-                    ))
-                }
-                // 加载环（仅在 busy 时显示）
-                if (busy || previewAnimation) {
-                    LoadingRing(color = buttonColor)
-                }
-
-                // 主按钮
-                ToggleButton(
-                    isCloseMode = snapshot?.hasCachedOrder == true,
-                    busy = busy,
-                    enabled = !busy,
-                    onToggle = onToggle,
-                )
+            ModeContent(codeMode) { code ->
+                if (code && bath != null) BathPreview(bath, onRefreshBath, onOpenBath)
+                else PowerControl(snapshot, busy, previewAnimation) { if (!codeMode) onToggle() }
             }
         }
 
@@ -140,12 +130,96 @@ fun OperationsPage(
 }
 
 @Composable
+private fun ModeContent(code: Boolean, content: @Composable (Boolean) -> Unit) {
+    if (!rememberMotionEnabled()) {
+        content(code)
+        return
+    }
+    AnimatedContent(code, transitionSpec = {
+        val direction = if (targetState) -1 else 1
+        (slideInHorizontally(tween(300)) { direction * it / 3 } + fadeIn(tween(220, 60))) togetherWith
+            (slideOutHorizontally(tween(240)) { -direction * it / 3 } + fadeOut(tween(160)))
+    }, label = "切换用水模式") { content(it) }
+}
+
+@Composable
+internal fun ModeSelector(code: Boolean, enabled: Boolean, select: (Boolean) -> Unit) {
+    val t = LocalGlassTokens.current
+    val position by animateFloatAsState(if (code) 0f else 1f,
+        tween(if (rememberMotionEnabled()) 300 else 0), label = "用水模式滑块")
+    val shape = RoundedCornerShape(24.dp)
+    Box(Modifier.fillMaxWidth().height(40.dp).background(t.statusSurface, shape).padding(3.dp)) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(.5f).graphicsLayer { translationX = size.width * position }
+            .background(t.fallbackSurface, shape).border(1.dp, t.borderHi, shape))
+        Row(Modifier.fillMaxSize().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+            listOf(true, false).forEach { isCode ->
+                val selected = isCode == code
+                val available = enabled || !isCode
+                Box(Modifier.weight(1f).fillMaxHeight().selectable(selected, enabled = available, role = Role.Tab) {
+                    if (!selected) select(isCode)
+                }, contentAlignment = Alignment.Center) {
+                    Text(if (isCode) "使用码" else "热水开关", fontSize = 14.sp,
+                        color = if (selected) t.accentPrimary else if (available) t.textSecondary else t.textTertiary,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PowerControl(snapshot: DashboardSnapshot?, busy: Boolean, previewAnimation: Boolean, onToggle: () -> Unit) {
+    val tokens = LocalGlassTokens.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(312.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val buttonColor = if (snapshot?.hasCachedOrder == true) tokens.accentError else tokens.accentPrimary
+
+        val powerShape = RoundedCornerShape(cn.qzxy.hotwater.designsystem.theme.LocalThemeGeometry.current.powerCorner * 1.3f)
+        Box(Modifier.size(296.dp).background(tokens.powerOuterSurface, powerShape))
+        Box(Modifier.size(266.dp).background(tokens.powerInnerSurface, powerShape))
+        Canvas(Modifier.size(296.dp)) {
+            val glow = if (snapshot?.hasCachedOrder == true) tokens.accentError else tokens.accentPrimary
+            drawCircle(Brush.radialGradient(
+                0f to Color.Transparent,
+                0.69f to Color.Transparent,
+                0.76f to glow.copy(alpha = 0.16f),
+                0.86f to glow.copy(alpha = 0.04f),
+                1f to Color.Transparent,
+                radius = size.minDimension / 2f,
+            ))
+        }
+        // 加载环（仅在 busy 时显示）
+        if (busy || previewAnimation) {
+            LoadingRing(color = buttonColor)
+        }
+
+        // 主按钮
+        ToggleButton(
+            isCloseMode = snapshot?.hasCachedOrder == true,
+            busy = busy,
+            enabled = !busy,
+            onToggle = onToggle,
+        )
+    }
+}
+
+@Composable
 private fun BalanceCard(
+    dual: Boolean,
+    codeMode: Boolean,
+    onModeChange: (Boolean) -> Unit,
+    onOpenCode: () -> Unit,
     snapshot: DashboardSnapshot?,
     busy: Boolean,
     onRefreshBalance: () -> Unit,
     onOpenRecharge: () -> Unit,
     onOpenNearbyDevices: () -> Unit,
+    onReceipt: (cn.qzxy.hotwater.CloseBalance) -> Unit,
+    onDeadline: () -> Unit,
 ) {
     val tokens = LocalGlassTokens.current
 
@@ -164,19 +238,8 @@ private fun BalanceCard(
             verticalAlignment = Alignment.Top,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "可用余额",
-                    color = tokens.textSecondary,
-                    fontSize = 11.sp,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (snapshot?.balanceLabel == "--") "¥ --" else "¥ ${snapshot?.balanceLabel ?: "--"}",
-                    color = tokens.textPrimary,
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                UsageTimer(startedAtMillis = snapshot?.usageStartedAtMillis)
+                BalanceAmount(snapshot, onReceipt)
+                UsageTimer(snapshot?.usageStartedAtMillis, snapshot?.autoStopAtMillis, onDeadline)
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -191,6 +254,30 @@ private fun BalanceCard(
         }
 
         Spacer(modifier = Modifier.height(6.dp))
+        if (dual) {
+            ModeSelector(codeMode, snapshot?.hasCachedOrder != true, onModeChange)
+            Spacer(Modifier.height(6.dp))
+        }
+        ModeContent(codeMode) { code ->
+            if (code) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("无需蓝牙、定位或绑定热水器", Modifier.weight(1f), color = tokens.textSecondary, fontSize = 12.sp)
+                    GlassPressable(onOpenCode, modifier = Modifier.height(42.dp), cornerRadius = 21.dp,
+                        material = GlassMaterial.EmbeddedControl) {
+                        Text("我的使用码", Modifier.padding(horizontal = 12.dp), color = tokens.accentPrimary,
+                            fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+            } else DeviceSummary(snapshot, busy, onOpenNearbyDevices)
+        }
+    }
+}
+
+@Composable
+private fun DeviceSummary(snapshot: DashboardSnapshot?, busy: Boolean, onOpenNearbyDevices: () -> Unit) {
+    val tokens = LocalGlassTokens.current
+    Column {
         Box(
             modifier = Modifier
                 .background(
@@ -237,7 +324,7 @@ private fun BalanceCard(
     }
 }
 @Composable
-private fun UsageTimer(startedAtMillis: Long?) {
+private fun UsageTimer(startedAtMillis: Long?, deadline: Long?, onDeadline: () -> Unit) {
     if (startedAtMillis == null) {
         return
     }
@@ -265,6 +352,18 @@ private fun UsageTimer(startedAtMillis: Long?) {
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
     )
+    if (deadline != null) {
+        val remaining = (deadline - startedAtMillis - elapsedMillis).coerceAtLeast(0L)
+        androidx.compose.runtime.LaunchedEffect(deadline, remaining == 0L, active) {
+            if (active && remaining == 0L && System.currentTimeMillis() - deadline < 5_000L) onDeadline()
+        }
+        if (remaining > 0L) Text(
+            if (remaining <= 30_000L) "即将自动关停 · " + formatUsageDuration(remaining + 999)
+            else "预计自动关停 " + formatUsageDuration(remaining + 999),
+            color = if (remaining <= 30_000L) tokens.accentWarning else tokens.textSecondary,
+            fontSize = 12.sp,
+        )
+    }
 }
 
 private fun formatUsageDuration(durationMillis: Long): String {

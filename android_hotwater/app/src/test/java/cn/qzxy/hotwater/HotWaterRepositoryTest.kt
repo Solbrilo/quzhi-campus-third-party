@@ -1663,6 +1663,99 @@ class HotWaterRepositoryTest {
         assertEquals("new-device-order", store.loadOrderNo())
     }
 
+    @Test fun replacedOrderIsNeverClosedByAStaleButton() = runBlocking {
+        val active = successPayload().apply { getJSONObject("data").put("orderNo", "new") }
+        val api = FakeHotWaterApi(listOf(balancePayload(15.0)), listOf(active))
+        val result = runCatching { HotWaterRepository(api, FakeSessionStore("old")).close(completeConfig, 1, 0) }
+        assertTrue(result.exceptionOrNull() is IOException)
+        assertEquals(0, api.closeCalls)
+    }
+
+    @Test fun lostCloseResponseChecksOrderWithoutSendingAnotherCommand() = runBlocking {
+        val active = successPayload().apply { getJSONObject("data").put("orderNo", "first") }
+        val api = FakeHotWaterApi(listOf(balancePayload(15.0)), listOf(active),
+            onCloseRequest = { throw java.net.SocketTimeoutException() },
+            closeResultResponses = listOf(
+                successPayload().apply { getJSONObject("data").put("orderNo", "other") }, active))
+        val store = FakeSessionStore(orderNo = "first")
+        val result = HotWaterRepository(api, store).close(completeConfig, pollAttempts = 2, pollDelayMs = 0)
+        assertEquals(1, api.closeCalls)
+        assertEquals(2, api.closeResultCalls)
+        assertEquals("first", result.closedOrderNo)
+        assertTrue(store.pendingSettlements.single().closeConfirmed)
+    }
+
+    @Test fun unresolvedTimeoutPreservesTheActiveOrder() = runBlocking {
+        val active = successPayload().apply { getJSONObject("data").put("orderNo", "active") }
+        val api = FakeHotWaterApi(listOf(balancePayload(15.0)), listOf(active),
+            onCloseRequest = { throw java.net.SocketTimeoutException() }, closeResultResponse = JSONObject())
+        val store = FakeSessionStore(orderNo = "active")
+        val failure = runCatching { HotWaterRepository(api, store).close(completeConfig, 2, 0) }
+        assertTrue(failure.exceptionOrNull() is IOException)
+        assertEquals(1, api.closeCalls)
+        assertEquals("active", store.loadOrderNo())
+    }
+
+    @Test fun zeroIsProvisionalAndMonthlyReceiptMustMatchOrder() = runBlocking {
+        val zero = successPayload().apply { getJSONObject("data").put("consumeMoney", 0) }
+        val fake = FakeHotWaterApi(listOf(balancePayload(18.8)), listOf(successPayload()), consumeResultResponses = listOf(zero))
+        val api = object : HotWaterRemoteDataSource by fake, ServerBillRemoteDataSource {
+            override suspend fun billList(config: HotWaterConfig, month: String) = JSONObject("""
+                {"success":true,"data":[{"orderNo":"unrelated","consumeMoney":"3.89"},
+                {"orderNo":"mine","consumeMoney":"1.20"}]}
+            """)
+        }
+        val pending = pendingSettlement(77L, "mine", System.currentTimeMillis() - 6_000L, 20.0, 15.0)
+        val store = FakeSessionStore(pendingSettlements = listOf(pending))
+        HotWaterRepository(api, store).check(completeConfig)
+        assertEquals(1.2, store.updatedHistorySettlements[77L] ?: -1.0, 0.001)
+        assertTrue(store.pendingSettlements.isEmpty())
+    }
+
+    @Test fun countdownComesFromConfirmedOpen() = runBlocking {
+        val open = successPayload().apply {
+            getJSONObject("data").put("orderNo", "timed").put("state", 1).put("result", 0).put("autoDisConTime", 300)
+        }
+        val api = FakeHotWaterApi(listOf(balancePayload(20.0)), listOf(successPayload(), open),
+            openResponse = open, openResultResponse = open)
+        val result = HotWaterRepository(api, FakeSessionStore()).open(completeConfig, 1, 0).snapshot!!
+        assertEquals(result.usageStartedAtMillis!! + 300_000L, result.autoStopAtMillis)
+    }
+
+    @Test fun connectionLostAfterOrderCreationKeepsCloseAvailableWithoutReopening() = runBlocking {
+        val api = FakeHotWaterApi(listOf(balancePayload(21.35)), listOf(successPayload()),
+            openResponse = JSONObject().put("orderNo", "accepted"),
+            openResultFailure = java.net.UnknownHostException("offline"),
+            balanceFailureAtCall = 2)
+        val store = FakeSessionStore()
+        val result = HotWaterRepository(api, store).open(completeConfig, pollDelayMs = 0)
+        assertEquals(1, api.openCalls)
+        assertEquals("accepted", store.loadOrderNo())
+        assertTrue(result.snapshot!!.hasCachedOrder)
+        assertEquals(OperationOutcome.PENDING, result.outcome)
+        assertTrue(HotWaterUiText.summarizeWidgetResult(WidgetHotWaterAction.OPEN, result).contains("待确认"))
+    }
+
+    @Test fun homeWalletSurvivesAnUnavailableDeviceWorkflow() = runBlocking {
+        val api = FakeHotWaterApi(listOf(balancePayload(12.34).put("success", true)), listOf(successPayload()),
+            onUserInfoRequest = { throw IOException("unavailable") })
+        var shown: Double? = null
+        val failure = runCatching { HotWaterRepository(api, FakeSessionStore()).check(completeConfig) { shown = it } }
+        assertTrue(failure.exceptionOrNull() is IOException)
+        assertEquals(12.34, shown!!, 0.001)
+    }
+
+    @Test fun idleRefreshSharesOneWalletReadAndSkipsEarlyPublicationDuringUsage() = runBlocking {
+        for (active in listOf(false, true)) {
+            val api = FakeHotWaterApi(listOf(balancePayload(12.34).put("success", true)), listOf(successPayload()))
+            val store = FakeSessionStore(orderNo = if (active) "active" else null)
+            var shown = false
+            HotWaterRepository(api, store).check(completeConfig) { shown = true }
+            assertEquals(!active, shown)
+            assertEquals(1, api.balanceCalls)
+        }
+    }
+
     private class FakeSessionStore(
         private var orderNo: String? = null,
         var usageSession: UsageSession? = null,
@@ -1813,6 +1906,7 @@ class HotWaterRepositoryTest {
         private val onUserInfoRequest: () -> Unit = {},
         private val onBalanceRequest: suspend () -> Unit = {},
         private val onCloseResultRequest: suspend () -> Unit = {},
+        private val openResultFailure: IOException? = null,
     ) : HotWaterRemoteDataSource {
         private val balances = ArrayDeque(balanceResponses)
         private val statuses = ArrayDeque(statusResponses)
@@ -1867,6 +1961,7 @@ class HotWaterRepositoryTest {
         }
 
         override suspend fun openResult(config: HotWaterConfig, orderNo: String?): JSONObject {
+            openResultFailure?.let { throw it }
             return nextOrLast(openResults)
         }
 

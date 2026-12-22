@@ -30,13 +30,15 @@ interface HotWaterRemoteDataSource {
     suspend fun consumeResult(config: HotWaterConfig, orderNo: String): JSONObject
 }
 
-class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, ServerMessageRemoteDataSource, RechargeRemoteDataSource {
+class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, ServerMessageRemoteDataSource,
+    RechargeRemoteDataSource, BathRemoteDataSource, UseCodeRemoteDataSource {
     companion object {
         private const val BASE_URL = "https://v3-api.china-qzxy.cn"
 
         // 共享的 OkHttpClient 单例，复用连接池
         private val sharedClient by lazy {
             OkHttpClient.Builder()
+                .dns(CampusDns())
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(10, TimeUnit.SECONDS)
                 .writeTimeout(10, TimeUnit.SECONDS)
@@ -94,6 +96,30 @@ class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, Server
         "accountId" to requireInt(c.accountId, "accountId").toString(), "loginCode" to c.loginCode,
         "telPhone" to c.telephone, "phoneSystem" to "android", "version" to "6.5.28")
 
+    /** Same 8 parameters the official app sends; bath and use code requests carry both phone fields. */
+    private fun bathFields(c: HotWaterConfig): Map<String, String> = accountFields(c) + ("telephone" to c.telephone)
+
+    override suspend fun bathRooms(config: HotWaterConfig): JSONObject =
+        get("/device/bath/list/area", bathFields(config) + ("areaId" to ""))
+
+    override suspend fun bathRank(config: HotWaterConfig, bathroomId: Int): JSONObject =
+        get("/device/reservation/bath/rank", bathFields(config) + mapOf(
+            "myRankFlag" to "1",
+            "bathroomId" to bathroomId.toString(),
+        ))
+
+    override suspend fun useCode(config: HotWaterConfig): JSONObject =
+        get("/account/useCode/new", bathFields(config))
+
+    override suspend fun generateUseCode(config: HotWaterConfig): JSONObject =
+        postForm("/account/useCode/new/generate", bathFields(config), paymentClient)
+
+    override suspend fun setUseCode(config: HotWaterConfig, useCode: String): JSONObject =
+        postForm("/account/useCode/new/set", bathFields(config) + ("useCode" to useCode), paymentClient)
+
+    override suspend fun updateUseCodeStatus(config: HotWaterConfig, status: Int): JSONObject =
+        postForm("/account/useCode/new/status/update", bathFields(config) + ("useCodeStatus" to status.toString()), paymentClient)
+
     override suspend fun deviceInfo(config: HotWaterConfig): JSONObject =
         deviceInfoForMac(config, config.snCode)
 
@@ -134,6 +160,7 @@ class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, Server
         return postForm(
             "/order/ali/tcpDevice/downRate/rateOrder",
             buildForm(config) + ("orderAuthCode" to ""),
+            paymentClient,
         )
     }
 
@@ -142,7 +169,7 @@ class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, Server
     }
 
     override suspend fun closeHotWater(config: HotWaterConfig, orderNo: String): JSONObject {
-        return postForm("/order/tcpDevice/closeOrder", buildForm(config, orderNo))
+        return postForm("/order/tcpDevice/closeOrder", buildForm(config, orderNo), paymentClient)
     }
 
     override suspend fun closeResult(config: HotWaterConfig, orderNo: String): JSONObject {
@@ -182,7 +209,8 @@ class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, Server
             .url(urlBuilder.build())
             .get()
             .headers(commonHeaders())
-            .apply { if (endpoint in listOf("/project/info/triple", "/account/info", "/user/verification/code/get")) accountHeaders(query["projectId"]?.toString()) }
+            .apply { if (endpoint in listOf("/device/bath/list/area", "/device/reservation/bath/rank", "/account/useCode/new",
+                    "/device/info/mac", "/project/info/triple", "/account/info", "/user/verification/code/get")) accountHeaders(query["projectId"]?.toString()) }
             .build()
 
         return execute(request)
@@ -196,7 +224,7 @@ class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, Server
             .url(BASE_URL + endpoint)
             .post(formBodyBuilder.build())
             .headers(commonHeaders())
-            .apply { if (endpoint.startsWith("/user/password/") || endpoint == "/user/phone/update") accountHeaders(formValues["projectId"]) }
+            .apply { if (endpoint.startsWith("/account/useCode/") || endpoint.startsWith("/user/password/") || endpoint == "/user/phone/update") accountHeaders(formValues["projectId"]) }
             .build()
 
         return execute(request, httpClient)
@@ -210,6 +238,7 @@ class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, Server
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     if (!continuation.isCancelled) {
+                        RecentDiagnostics.record(DiagnosticEvent.NETWORK_ERROR)
                         QzxyConnectionState.complete(connectionRequest, false)
                         continuation.resumeWithException(e)
                     }
@@ -231,6 +260,7 @@ class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, Server
                                     return
                                 }
                                 if (!response.isSuccessful) {
+                                    RecentDiagnostics.record(DiagnosticEvent.HTTP_ERROR)
                                     QzxyConnectionState.complete(connectionRequest, false)
                                     continuation.resumeWithException(
                                         IOException("HTTP ${response.code}: $body")

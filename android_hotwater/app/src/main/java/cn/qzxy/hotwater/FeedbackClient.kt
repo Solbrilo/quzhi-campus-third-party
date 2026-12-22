@@ -38,6 +38,7 @@ class FeedbackClient(
         category: FeedbackCategory,
         email: String,
         message: String,
+        includeDiagnostics: Boolean = false,
     ): FeedbackSubmitResult {
         val normalizedMessage = message.trim()
         val normalizedEmail = email.trim()
@@ -48,11 +49,15 @@ class FeedbackClient(
             return FeedbackSubmitResult.Rejected(error)
         }
 
+        val diagnostics = if (includeDiagnostics) RecentDiagnostics.snapshot(android.os.Build.VERSION.SDK_INT) else null
+        val payload = buildPayload(appVersion, category, normalizedEmail, normalizedMessage, diagnostics)
+        if (payload.toByteArray().size > 8192) {
+            return FeedbackSubmitResult.Rejected("反馈超过 8 KB，请缩短内容或关闭附带日志。")
+        }
         val request = Request.Builder()
             .url(endpoint)
             .post(
-                buildPayload(appVersion, category, normalizedEmail, normalizedMessage)
-                    .toRequestBody(JSON_MEDIA_TYPE),
+                payload.toRequestBody(JSON_MEDIA_TYPE),
             )
             .header("Accept", "application/json")
             .build()
@@ -132,6 +137,7 @@ class FeedbackClient(
             category: FeedbackCategory,
             email: String,
             message: String,
+            diagnostics: String? = null,
         ): String = JSONObject()
             .put("schemaVersion", 1)
             .put("platform", "android")
@@ -139,6 +145,7 @@ class FeedbackClient(
             .put("category", category.apiValue)
             .put("email", email)
             .put("message", message)
+            .apply { if (diagnostics != null) put("diagnostics", diagnostics) }
             .toString()
 
         internal fun mapResponse(

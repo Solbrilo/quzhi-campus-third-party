@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalAnimationApi
@@ -212,6 +213,40 @@ fun HotWaterApp(
         announcement = systemMessages.announcement ?: campusMessages.announcement,
     )
     val credentialsExpired by viewModel.credentialExpired.collectAsStateWithLifecycle()
+    val bath by viewModel.bathState.collectAsStateWithLifecycle()
+    val bathShortcut by viewModel.bathShortcut.collectAsStateWithLifecycle()
+    val preferredCode by viewModel.useCodeMode.collectAsStateWithLifecycle()
+    val codeMode = bathShortcut && preferredCode && config.hasAccount() && !credentialsExpired &&
+        snapshot?.hasCachedOrder != true
+    var showCode by remember(config.accountRequestKey(), credentialsExpired) { mutableStateOf(false) }
+    if (showCode) {
+        val code by viewModel.useCodeState.collectAsStateWithLifecycle()
+        UseCodeSheet(code, viewModel) { showCode = false }
+        androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
+            if (!code.busy) showCode = false
+        }
+    }
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    var showBath by remember(config.accountRequestKey(), credentialsExpired) { mutableStateOf(false) }
+    var receipt by remember(config.accountRequestKey(), config.snCode, credentialsExpired) {
+        mutableStateOf<cn.qzxy.hotwater.CloseBalance?>(null)
+    }
+    receipt?.let { ReceiptSheet(it, viewModel) { receipt = null } }
+    val openBath: () -> Unit = {
+        if (config.hasAccount() && !credentialsExpired) showBath = true else onOpenLogin()
+    }
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
+    LaunchedEffect(config.accountRequestKey(), credentialsExpired, codeMode, currentScreen, showBath, lifecycleState) {
+        if (lifecycleState == androidx.lifecycle.Lifecycle.State.RESUMED && codeMode && !showBath && currentScreen == AppScreen.OPERATIONS && config.hasAccount() && !credentialsExpired) {
+            while (true) {
+                if (!bath.loading && System.currentTimeMillis() - (bath.updatedAtMillis ?: 0L) >= 45_000L) {
+                    viewModel.refreshSelectedBathRoom()
+                }
+                kotlinx.coroutines.delay(60_000L)
+                if (bath.rooms.isEmpty() || bath.rankError != null) break
+            }
+        }
+    }
     val recharge by viewModel.rechargeState.collectAsStateWithLifecycle()
     val profile by viewModel.accountProfile.collectAsStateWithLifecycle()
     val accountActionState by viewModel.accountAction.collectAsStateWithLifecycle()
@@ -246,7 +281,7 @@ fun HotWaterApp(
     val serverReachable by cn.qzxy.hotwater.QzxyConnectionState.reachable.collectAsStateWithLifecycle()
     LaunchedEffect(networkValidated) {
         if (!networkValidated) cn.qzxy.hotwater.QzxyConnectionState.disconnected()
-        else if (config.isComplete() && !credentialsExpired) viewModel.refreshBalance(announce = false, recordHistory = false)
+        else if (config.hasAccount() && !credentialsExpired) viewModel.refreshBalance(announce = false, recordHistory = false)
     }
     val connectionStatus = resolveAppConnectionStatus(
         networkValidated = networkValidated,
@@ -275,8 +310,13 @@ fun HotWaterApp(
         if (selectedMessageRevision != null) selectedMessageRevision = null else showMessages = false
     }
 
+    BackHandler(enabled = showBath) { showBath = false }
+
     LaunchedEffect(feedbackEvent) {
-        val event = feedbackEvent ?: return@LaunchedEffect
+        val event = feedbackEvent ?: run {
+            feedbackVisible = false
+            return@LaunchedEffect
+        }
         if (lastAnnouncedFeedbackId == event.id) return@LaunchedEffect
         lastAnnouncedFeedbackId = event.id
         displayedFeedback = event
@@ -545,11 +585,21 @@ fun HotWaterApp(
                 saveableStateHolder.SaveableStateProvider(stateKey) {
                     when (screen) {
                         AppScreen.OPERATIONS -> OperationsPage(
-                            snapshot = snapshot,
+                            snapshot = snapshot?.let { it.copy(deviceName = favorites[config.snCode] ?: it.deviceName) },
+                            bath = if (bathShortcut && config.hasAccount() && !credentialsExpired) bath else null,
+                            codeMode = codeMode,
+                            onModeChange = viewModel::setUseCodeMode,
+                            onOpenCode = { viewModel.loadUseCode(true); showCode = true },
+                            onRefreshBath = viewModel::refreshSelectedBathRoom,
+                            onOpenBath = openBath,
+                            onReceipt = { receipt = it },
+                            onDeadline = { viewModel.refreshBalance(announce = false, recordHistory = false) },
                             busy = busy,
-                            onToggle = {
+                            onToggle = toggle@{
                                 if (credentialsExpired || !config.hasAccount()) {
                                     onOpenLogin()
+                                } else if (config.isComplete() && viewModel.rejectOfflineCommand()) {
+                                    return@toggle
                                 } else if (viewModel.shouldShowLowBalanceOpenWarning()) {
                                     showLowBalanceDialog = true
                                 } else if (snapshot?.hasCachedOrder == true) {
@@ -561,7 +611,8 @@ fun HotWaterApp(
                                         viewModel.toggleWhenIdle()
                                     }
                                 } else {
-                                    viewModel.toggle()
+                                    viewModel.clearNearbyPairState()
+                                    showDevicePicker = true
                                 }
                             },
                             onRefreshBalance = { viewModel.refreshBalance() },
@@ -610,6 +661,8 @@ fun HotWaterApp(
                             accountName = profile.name.ifBlank { cn.qzxy.hotwater.HotWaterConfig.maskMiddle(config.telephone, 3, 4) },
                             schoolName = profile.school,
                             onAccountSettings = { viewModel.resetAccountAction(); accountEditor = it },
+                            bathShortcut = bathShortcut, onBathShortcut = viewModel::setBathShortcut,
+                            onOpenBath = openBath,
                         )
                     }
                 }
@@ -763,6 +816,10 @@ fun HotWaterApp(
                 modifier = Modifier.fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing).padding(20.dp))
         }
+        }
+        AnimatedVisibility(visible = showBath, enter = subpageEnter(motionEnabled),
+            exit = subpageExit(motionEnabled), label = "bath_page_visibility") {
+            GlassPageSurface { BathPage(viewModel, bath) { showBath = false } }
         }
         if (showLogoutDialog) {
             AlertDialog(onDismissRequest = { showLogoutDialog = false },

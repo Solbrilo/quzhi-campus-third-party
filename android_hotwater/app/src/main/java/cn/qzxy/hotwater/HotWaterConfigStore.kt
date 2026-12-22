@@ -34,6 +34,7 @@ private const val UNASSIGNED_STATE_GENERATION = -1L
 interface HotWaterSessionStore {
     fun isConfigCurrent(config: HotWaterConfig): Boolean
     fun loadStateGeneration(): Long
+    fun autoStopAt(order: String, generation: Long, deadline: Long? = null): Long? = deadline
     fun loadOrderNo(): String?
     fun saveOrderNo(orderNo: String)
     fun saveOrderNoForGeneration(orderNo: String, expectedStateGeneration: Long): Boolean
@@ -111,9 +112,34 @@ class HotWaterConfigStore(context: Context) : HotWaterSessionStore {
         )
     }
 
+    var bathroomId: Int?
+        get() = prefs.getInt("bathroom_id", 0).takeIf { it > 0 }
+        set(value) { prefs.edit().putInt("bathroom_id", value ?: 0).apply() }
+
+    var bathShortcut: Boolean
+        get() = prefs.getBoolean("bath_shortcut", true)
+        set(value) { prefs.edit().putBoolean("bath_shortcut", value).apply() }
+
+    var useCodeMode: Boolean
+        get() = prefs.getBoolean("use_code_mode", prefs.getString(KEY_SN_CODE, "").isNullOrBlank())
+        set(value) { prefs.edit().putBoolean("use_code_mode", value).apply() }
+
+    var favoriteHeaters: Map<String, String>
+        get() = runCatching {
+            val json = JSONObject(prefs.getString("favorite_heaters", "{}").orEmpty())
+            json.keys().asSequence().filter { QrCodeParser.normalizeSnCode(it) == it }
+                .associateWith { json.getString(it) }
+        }.getOrDefault(emptyMap())
+        set(value) { prefs.edit().putString("favorite_heaters", JSONObject(value).toString()).apply() }
+
     fun saveConfig(config: HotWaterConfig) {
         synchronized(PERSISTED_STATE_LOCK) {
-            prefs.edit()
+            val previous = loadConfig()
+            val accountChanged = previous.copy(snCode = config.snCode).hasDifferentIdentityFrom(config)
+            prefs.edit().apply {
+                if (accountChanged) remove("favorite_heaters").remove("bathroom_id")
+                if (accountChanged || previous.snCode != config.snCode) remove("use_code_mode")
+            }
                 .putIntIfNotNull(KEY_PROJECT_ID, config.projectId)
                 .putIntIfNotNull(KEY_USER_ID, config.userId)
                 .putIntIfNotNull(KEY_ACCOUNT_ID, config.accountId)
@@ -163,6 +189,15 @@ class HotWaterConfigStore(context: Context) : HotWaterSessionStore {
         prefs.getString(KEY_ORDER_NO, null)?.takeIf { it.isNotBlank() }
     }
 
+    override fun autoStopAt(order: String, generation: Long, deadline: Long?): Long? =
+        synchronized(PERSISTED_STATE_LOCK) {
+            if (generation != currentStateGeneration() || order != loadOrderNo()) return@synchronized null
+            if (deadline != null) {
+                prefs.edit().putString("auto_stop_order", order).putLong("auto_stop_at", deadline).apply()
+            }
+            if (prefs.getString("auto_stop_order", null) == order) prefs.getLong("auto_stop_at", 0L) else null
+        }
+
     override fun saveOrderNo(orderNo: String) {
         prefs.edit()
             .putString(KEY_ORDER_NO, orderNo)
@@ -209,7 +244,7 @@ class HotWaterConfigStore(context: Context) : HotWaterSessionStore {
         synchronized(PERSISTED_STATE_LOCK) {
             if (currentStateGeneration() != expectedStateGeneration) return@synchronized false
             prefs.edit()
-                .remove(KEY_ORDER_NO)
+                .remove(KEY_ORDER_NO).remove("auto_stop_order").remove("auto_stop_at")
                 .putLong(KEY_ORDER_CLEARED_AT, System.currentTimeMillis())
                 .remove(KEY_USAGE_STARTED_AT)
                 .remove(KEY_USAGE_START_BALANCE_BITS)
@@ -233,7 +268,7 @@ class HotWaterConfigStore(context: Context) : HotWaterSessionStore {
     fun clearActiveUsageState() = synchronized(PERSISTED_STATE_LOCK) {
         val nextGeneration = currentStateGeneration() + 1L
         prefs.edit()
-            .remove(KEY_ORDER_NO)
+            .remove(KEY_ORDER_NO).remove("auto_stop_order").remove("auto_stop_at")
             .putLong(KEY_ORDER_CLEARED_AT, System.currentTimeMillis())
             .remove(KEY_USAGE_STARTED_AT)
             .remove(KEY_USAGE_START_BALANCE_BITS)
@@ -251,7 +286,7 @@ class HotWaterConfigStore(context: Context) : HotWaterSessionStore {
 
     override fun clearOrderNo() {
         prefs.edit()
-            .remove(KEY_ORDER_NO)
+            .remove(KEY_ORDER_NO).remove("auto_stop_order").remove("auto_stop_at")
             .putLong(KEY_ORDER_CLEARED_AT, System.currentTimeMillis())
             .apply()
     }
@@ -382,7 +417,7 @@ class HotWaterConfigStore(context: Context) : HotWaterSessionStore {
             editor.putString(KEY_PENDING_SETTLEMENTS, serializePendingSettlements(retainedSettlements))
         }
         editor
-            .remove(KEY_ORDER_NO)
+            .remove(KEY_ORDER_NO).remove("auto_stop_order").remove("auto_stop_at")
             .putLong(KEY_ORDER_CLEARED_AT, System.currentTimeMillis())
             .remove(KEY_USAGE_STARTED_AT)
             .remove(KEY_USAGE_START_BALANCE_BITS)

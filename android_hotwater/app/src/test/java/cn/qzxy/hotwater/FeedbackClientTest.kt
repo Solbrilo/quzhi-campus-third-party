@@ -9,6 +9,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeedbackClientTest {
+    @Test fun diagnosticsAreBoundedAndCleared() {
+        RecentDiagnostics.clear()
+        RecentDiagnostics.record(DiagnosticEvent.SCAN)
+        repeat(40) { RecentDiagnostics.record(DiagnosticEvent.PAIR_MISSING) }
+        val log = RecentDiagnostics.snapshot(30)
+        assertEquals(41, log.lines().size)
+        assertTrue(log.lines().drop(1).all { it.endsWith(" PAIR_MISSING") })
+        val payload = FeedbackClient.buildPayload("4.0", FeedbackCategory.Bug, "test@example.invalid", "扫描失败", log)
+        assertEquals(log, JSONObject(payload).getString("diagnostics"))
+        RecentDiagnostics.clear()
+        assertEquals("API 30", RecentDiagnostics.snapshot(30))
+    }
+
     @Test
     fun payloadContainsOnlyContractFields() {
         val payload = JSONObject(

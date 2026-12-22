@@ -27,6 +27,8 @@ data class DashboardSnapshot(
     val autoClosedHistoryId: Long? = null,
     val autoClosedUsageStartedAtMillis: Long? = null,
     val autoClosedUsageDurationMillis: Long? = null,
+    val closeBalance: CloseBalance? = null,
+    val autoStopAtMillis: Long? = null,
 )
 
 data class OperationResult(
@@ -39,6 +41,7 @@ data class OperationResult(
     val usageStartedAtMillis: Long? = null,
     val historyId: Long? = null,
     val automaticClose: Boolean = false,
+    val closedOrderNo: String? = null,
     val outcome: OperationOutcome,
 )
 
@@ -53,11 +56,28 @@ class HotWaterRepository(
     private val store: HotWaterSessionStore,
     private val expectedStateGeneration: Long? = null,
 ) {
-    suspend fun check(config: HotWaterConfig): OperationResult = withContext(Dispatchers.IO) {
+    suspend fun check(
+        config: HotWaterConfig,
+        onWallet: (suspend (Double) -> Unit)? = null,
+    ): OperationResult = withContext(Dispatchers.IO) {
         expectedStateGeneration?.let(::ensureStateGeneration)
         require(config.isComplete()) { "Please complete all required config fields first." }
         if (!store.isConfigCurrent(config)) throw staleOperationCancellation()
         val stateGeneration = store.loadStateGeneration()
+        // Publish the idle wallet independently of the heater. Never expose a provisional
+        // debit during a session or while a close is waiting for settlement.
+        fun idle() = store.loadOrderNo().isNullOrBlank() && store.loadUsageSession() == null &&
+            store.loadPendingSettlements().isEmpty()
+        val wallet = if (onWallet != null && idle()) {
+            val payload = tryApi { api.balance(config) }.getOrNull()
+            ensureStateGeneration(stateGeneration)
+            if (!store.isConfigCurrent(config)) throw staleOperationCancellation()
+            payload?.takeIf { idle() }?.let {
+                val value = tryApi { RechargeProtocol.balance(it) }.getOrNull() ?: return@let null
+                onWallet(value)
+                it
+            }
+        } else null
         // Probe authentication before entering the device workflow lock so an in-flight close
         // does not hide credential expiry behind a potentially long device request.
         val userInfo = api.userInfo(config)
@@ -67,6 +87,7 @@ class HotWaterRepository(
             val refreshedSnapshot = refreshSnapshot(
                 config,
                 prefetchedUserInfo = userInfo,
+                prefetchedBalance = wallet?.takeIf { idle() },
                 expectedStateGeneration = stateGeneration,
             )
             // buildSnapshot may have converted a server-side auto-closed session into a pending
@@ -218,7 +239,16 @@ class HotWaterRepository(
             ensureStateGeneration(stateGeneration)
             delay(pollDelayMs)
             ensureStateGeneration(stateGeneration)
-            val openResult = api.openResult(config, orderNo)
+            val openResult = try {
+                api.openResult(config, orderNo)
+            } catch (expired: CredentialExpiredException) {
+                throw expired
+            } catch (error: java.io.IOException) {
+                // A reply with an order number precedes confirmation. Retain it through
+                // a connectivity loss so the next action can still close that order.
+                if (orderNo.isNullOrBlank()) throw error
+                break
+            }
             finalOpenResult = openResult
             detailBuilder.appendLine()
             detailBuilder.appendLine("[Open Result #${index + 1}]")
@@ -282,7 +312,7 @@ class HotWaterRepository(
                 deviceOnlineOverride = deviceOnlineOverride,
             )
         }
-        val snapshotWithUsageSession = ensureUsageSession(
+        val opened = ensureUsageSession(
             snapshot,
             preferredStartBalanceYuan = balanceBeforeOpenYuan,
             allowSnapshotBalanceBaseline = balanceBeforeOpenYuan != null,
@@ -290,10 +320,18 @@ class HotWaterRepository(
         )
         ensureStateGeneration(stateGeneration)
 
+        val autoSeconds = listOf(finalOpenResult, openResponse).firstNotNullOfOrNull { payload ->
+            findNestedValue(payload, "autoDisConTime")?.toString()?.toLongOrNull()?.takeIf { it in 1L..86400L }
+        }
+        val snapshotWithUsageSession = if (success && autoSeconds != null && opened.orderNo == orderNo && orderNo != null) {
+            val deadline = (opened.usageStartedAtMillis ?: System.currentTimeMillis()) + autoSeconds * 1000L
+            opened.copy(autoStopAtMillis = store.autoStopAt(orderNo, stateGeneration, deadline))
+        } else opened
         val deviceOffline = snapshotWithUsageSession.isDeviceOnline == false
         val summary = when {
             deviceOffline -> "$DEVICE_OFFLINE_STATUS_MESSAGE\n余额 ${snapshotWithUsageSession.balanceLabel} 元"
             success -> "热水已开启。\n余额 ${snapshotWithUsageSession.balanceLabel} 元"
+            !orderNo.isNullOrBlank() -> "开水请求已发送，结果待确认，请刷新设备状态。"
             finalOpenResult != null -> "开热水请求已发送。\n余额 ${snapshotWithUsageSession.balanceLabel} 元"
             else -> buildSummary(snapshotWithUsageSession)
         }
@@ -368,6 +406,9 @@ class HotWaterRepository(
             return@withContext buildDeviceBusyResult(config, status, detailBuilder, stateGeneration)
         }
 
+        if (!cachedOrderNo.isNullOrBlank() && !orderNo.isNullOrBlank() && orderNo != cachedOrderNo) {
+            throw java.io.IOException("设备订单已变化，请刷新状态后确认")
+        }
         if (orderNo.isNullOrBlank()) {
             orderNo = cachedOrderNo
         }
@@ -421,7 +462,9 @@ class HotWaterRepository(
         detailBuilder.appendLine()
         detailBuilder.appendLine("Sending close request, orderNo=$activeOrderNo")
         ensureStateGeneration(stateGeneration)
-        val closeResponse = api.closeHotWater(config, activeOrderNo)
+        // A lost response does not establish that the command failed. Never replay the POST.
+        val attempt = tryApi { api.closeHotWater(config, activeOrderNo) }
+        val closeResponse = attempt.getOrNull()?.takeIf { matchesOrder(it, activeOrderNo) } ?: JSONObject()
         detailBuilder.appendLine()
         detailBuilder.appendLine("[Close Response]")
         detailBuilder.appendLine(closeResponse.toString(2))
@@ -460,11 +503,24 @@ class HotWaterRepository(
         if (closeAccepted) persistPendingSettlement()
 
         if (!closeAccepted) {
+            var idleChecks = 0
             for (index in 0 until pollAttempts) {
                 ensureStateGeneration(stateGeneration)
                 if (pollDelayMs > 0L) delay(pollDelayMs)
                 ensureStateGeneration(stateGeneration)
                 val closeResult = tryApi { api.closeResult(config, activeOrderNo) }.getOrNull()
+                    ?.takeIf { matchesOrder(it, activeOrderNo) }
+                if (attempt.isFailure && (closeResult == null || !isConfirmedResponse(closeResult))) {
+                    val statusAfter = tryApi { api.status(config) }.getOrNull()
+                    ensureStateGeneration(stateGeneration)
+                    idleChecks = if (statusAfter != null && statusAfter.has("data") && isConfirmedWithoutActiveOrder(statusAfter)) idleChecks + 1 else 0
+                    if (idleChecks >= 2) {
+                        closeConfirmed = true
+                        closeAccepted = true
+                        persistPendingSettlement()
+                        break
+                    }
+                }
                 if (closeResult == null) {
                     detailBuilder.appendLine()
                     detailBuilder.appendLine("[Close Result #${index + 1}] unavailable")
@@ -487,6 +543,9 @@ class HotWaterRepository(
             }
         }
 
+        if (!closeConfirmed && attempt.isFailure) {
+            throw java.io.IOException("关水未确认，请刷新设备状态", attempt.exceptionOrNull())
+        }
         var closeStatusLabel = if (closeConfirmed) {
             "热水已关闭。"
         } else if (closeAccepted) {
@@ -580,6 +639,7 @@ class HotWaterRepository(
             usageDurationMillis = if (usageEnded) usageDurationMillis else null,
             usageStartedAtMillis = if (usageEnded) usageSession?.startedAtMillis else null,
             historyId = if (usageEnded) historyId else null,
+            closedOrderNo = activeOrderNo.takeIf { usageEnded },
             outcome = if (closeConfirmed) OperationOutcome.SUCCESS else OperationOutcome.PENDING,
         )
     }
@@ -622,6 +682,7 @@ class HotWaterRepository(
             usageDurationMillis = pending.usageDurationMillis,
             usageStartedAtMillis = pending.usageStartedAtMillis,
             historyId = pending.historyId,
+            closedOrderNo = pending.orderNo,
             outcome = if (confirmed) OperationOutcome.SUCCESS else OperationOutcome.PENDING,
         )
     }
@@ -669,6 +730,7 @@ class HotWaterRepository(
             usageDurationMillis = usageDurationMillis,
             usageStartedAtMillis = usageSession.startedAtMillis,
             historyId = closedAtMillis,
+            closedOrderNo = orderNo,
             automaticClose = true,
             outcome = OperationOutcome.SUCCESS,
         )
@@ -679,12 +741,13 @@ class HotWaterRepository(
         preferredUsageStartBalanceYuan: Double? = null,
         allowSnapshotUsageBaseline: Boolean = true,
         prefetchedUserInfo: JSONObject? = null,
+        prefetchedBalance: JSONObject? = null,
         expectedStateGeneration: Long,
         deviceOnlineOverride: Boolean? = null,
     ): DashboardSnapshot {
         val userInfo = prefetchedUserInfo ?: api.userInfo(config)
         val deviceInfo = api.deviceInfo(config)
-        val balance = api.balance(config)
+        val balance = prefetchedBalance ?: api.balance(config)
         val status = api.status(config)
         return ensureUsageSession(
             buildSnapshot(
@@ -788,6 +851,7 @@ class HotWaterRepository(
             }
 
             val consumeResult = tryApi { api.consumeResult(config, orderNo) }.getOrNull()
+                ?.takeIf { matchesOrder(it, orderNo) }
             if (consumeResult != null) {
                 detailBuilder.appendLine()
                 detailBuilder.appendLine("[Settlement Result #${index + 1}]")
@@ -898,6 +962,8 @@ class HotWaterRepository(
             return remoteHasNoActiveOrder == true
         }
 
+        // Query each month at most once in this reconciliation pass, even with multiple pending bills.
+        val months = mutableMapOf<java.time.YearMonth, List<ServerBill>?>()
         normalizedPendingSettlements.forEach { pending ->
             var finalConsumptionYuan = pending.finalConsumptionYuan
             var zeroConsumptionReported = pending.zeroConsumptionReported
@@ -907,7 +973,7 @@ class HotWaterRepository(
             if (!closeConfirmed) {
                 val closeResult = tryApi {
                     api.closeResult(config, pending.orderNo)
-                }.getOrNull()
+                }.getOrNull()?.takeIf { matchesOrder(it, pending.orderNo) }
                 if (closeResult?.let(::isConfirmedResponse) == true) {
                     closeConfirmed = true
                     provisionalConsumptionYuan = HotWaterPayload.consumptionYuan(closeResult)
@@ -920,12 +986,34 @@ class HotWaterRepository(
             if (finalConsumptionYuan == null) {
                 val consumeResult = tryApi {
                     api.consumeResult(config, pending.orderNo)
-                }.getOrNull()
+                }.getOrNull()?.takeIf { matchesOrder(it, pending.orderNo) }
                 finalConsumptionYuan = consumeResult?.let(::finalConsumptionFrom)
                 zeroConsumptionReported = zeroConsumptionReported ||
                     (consumeResult?.let(::reportsZeroConsumption) == true)
             }
 
+            var deferWalletFallback = false
+            if (finalConsumptionYuan == null && api is ServerBillRemoteDataSource) {
+                // A zero returned while the server settles a payment is provisional.
+                val age = reconciliationStartedAtMillis - pending.closedAtMillis
+                if (age >= 5_000L) {
+                    val periods = billPeriods(pending.closedAtMillis, pending.usageStartedAtMillis)
+                    var complete = true
+                    for (month in periods) {
+                        if (month !in months) months[month] = tryApi {
+                            ServerBillParser.parse(api.billList(config, month.toString()), month)
+                        }.getOrNull()
+                        ensureStateGeneration(expectedStateGeneration)
+                        val bills = months[month]
+                        if (bills == null) { complete = false; continue }
+                        val bill = bills.firstOrNull { it.orderNo == pending.orderNo } ?: continue
+                        finalConsumptionYuan = bill.amountMilliYuan?.takeIf { it > 0 }?.let { it / 1000.0 }
+                        deferWalletFallback = finalConsumptionYuan == null
+                        break
+                    }
+                    if (!complete && zeroConsumptionReported) deferWalletFallback = true
+                } else if (zeroConsumptionReported) deferWalletFallback = true
+            }
             if (finalConsumptionYuan != null) {
                 store.updateHistorySettlement(
                     pending.copy(closeConfirmed = true),
@@ -945,7 +1033,7 @@ class HotWaterRepository(
             // A wallet balance is account-wide state, not an immutable order result.
             // Only the newest, still-fresh settlement may use it as a fallback, and
             // only after both local and remote state confirm there is no newer usage.
-            if (!canUseCurrentBalance(pending)) {
+            if (deferWalletFallback || !canUseCurrentBalance(pending)) {
                 if (
                     pending.zeroConsumptionReported != zeroConsumptionReported ||
                     pending.closeConfirmed != closeConfirmed ||
@@ -1265,7 +1353,8 @@ class HotWaterRepository(
             startBalanceIsBeforePreauthorization = preferredStartBalanceYuan != null,
             expectedStateGeneration = expectedStateGeneration,
         ) ?: throw staleOperationCancellation()
-        return snapshot.copy(usageStartedAtMillis = session.startedAtMillis)
+        return snapshot.copy(usageStartedAtMillis = session.startedAtMillis,
+            autoStopAtMillis = snapshot.orderNo?.let { store.autoStopAt(it, expectedStateGeneration) })
     }
 
     private fun ensureStateGeneration(expectedStateGeneration: Long) {
@@ -1298,6 +1387,11 @@ class HotWaterRepository(
         } catch (error: Exception) {
             Result.failure(error)
         }
+    }
+
+    private fun matchesOrder(response: JSONObject, order: String): Boolean {
+        val actual = findNestedValue(response, "orderNo")?.toString()?.trim()
+        return actual.isNullOrEmpty() || actual == order
     }
 
     private fun isAcceptedResponse(payload: JSONObject): Boolean {

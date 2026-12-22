@@ -106,10 +106,7 @@ private fun NearbyDiscovery(
         if (permissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) startGranted()
         else launcher.launch(permissions)
     }
-    LaunchedEffect(active) {
-        if (active) scanAction() else viewModel.stopNearbyScan(owner)
-    }
-    DisposableEffect(lifecycle, owner) {
+    DisposableEffect(lifecycle, owner, active) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) viewModel.stopNearbyScan(owner)
             if (event == Lifecycle.Event.ON_RESUME && activeNow &&
@@ -118,7 +115,15 @@ private fun NearbyDiscovery(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); viewModel.stopNearbyScan(owner) }
     }
-    content(devices, if (accessMessage.isBlank()) scan else NearbyScanState(message = accessMessage), pair, busy, scanAction) {
+    val needsPermission = permissions.any {
+        ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+    }
+    val shown = when {
+        accessMessage.isNotBlank() -> NearbyScanState(message = accessMessage)
+        needsPermission -> NearbyScanState(message = "选择扫描后将申请附近设备权限。")
+        else -> scan
+    }
+    content(devices, shown, pair, busy, scanAction) {
         val intent = when {
             accessMessage.contains("位置信息") -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
             scan.message.contains("开启手机蓝牙") -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
@@ -155,7 +160,7 @@ fun NearbyDevicesPage(
                 Text("绑定你的热水器", color = tokens.textPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f).padding(start = 14.dp))
             }
-            Text("靠近热水器，选择附近设备完成绑定。", color = tokens.textSecondary, fontSize = 14.sp,
+            Text("蓝牙用于查找附近设备，绑定和开关热水需要联网。使用码用户可跳过绑定。", color = tokens.textSecondary, fontSize = 14.sp,
                 modifier = Modifier.padding(top = 16.dp, bottom = 16.dp))
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 NearbyDeviceListCard(devices, scan, pair, currentSnCode, !busy, refresh, settings, viewModel::pairNearbyDevice)
@@ -168,7 +173,7 @@ fun NearbyDevicesPage(
                 Spacer(Modifier.height(8.dp))
                 GlassPressable(onClick = { leave(onSkip) }, material = GlassMaterial.EmbeddedControl,
                     cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                    Text("暂时跳过", color = tokens.textSecondary, fontSize = 14.sp)
+                    Text("跳过绑定，进入首页", color = tokens.textSecondary, fontSize = 14.sp)
                 }
             }
         }
@@ -192,6 +197,7 @@ fun NearbyDevicePickerDialog(viewModel: MainViewModel, currentSnCode: String, on
                 }
                 Spacer(Modifier.height(12.dp))
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    FavoriteHeaters(viewModel, currentSnCode, !busy, ::dismiss)
                     NearbyDeviceListCard(devices, scan, pair, currentSnCode, !busy, refresh, settings, viewModel::pairNearbyDevice,
                         onScanQrCode = { dismiss(); onScanQrCode() })
                 }
@@ -230,9 +236,11 @@ internal fun NearbyDeviceListCard(
             scanState.scanning -> "正在扫描附近热水器…"
             scanState.message.isNotBlank() -> scanState.message
             devices.isEmpty() -> "暂未发现设备，请靠近热水器后重新扫描。"
-            else -> "选择设备后将核对设备信息并绑定。"
+            else -> "蓝牙用于查找设备，绑定和开关热水需要联网。"
         }, color = tokens.textSecondary, fontSize = 13.sp)
-        if (scanState.message.isNotBlank()) {
+        if (scanState.message.startsWith("选择扫描")) {
+            GlassButton("扫描附近设备", onRefresh, modifier = Modifier.fillMaxWidth())
+        } else if (scanState.message.isNotBlank()) {
             GlassPressable(onClick = onSettings, cornerRadius = 14.dp, modifier = Modifier.fillMaxWidth().height(44.dp)) {
                 Text("打开系统设置", color = tokens.accentPrimary, fontSize = 13.sp)
             }
@@ -255,7 +263,7 @@ internal fun NearbyDeviceListCard(
                         Text(if (selected) "当前设备" else "信号 ${device.rssi} dBm", color = tokens.textSecondary, fontSize = 12.sp)
                     }
                     if (selected) Icon(Icons.Outlined.Check, null, tint = tokens.accentPrimary)
-                    else Text("连接", color = tokens.accentPrimary, fontSize = 13.sp)
+                    else Text("绑定", color = tokens.accentPrimary, fontSize = 13.sp)
                 }
             }
         }

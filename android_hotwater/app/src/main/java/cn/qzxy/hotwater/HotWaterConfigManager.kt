@@ -40,7 +40,7 @@ object HotWaterConfigManager {
             accountId = json.optIntOrNull("accountId"),
             loginCode = json.optString("loginCode", ""),
             telephone = json.optString("telephone", ""),
-            snCode = json.optString("snCode", ""),
+            snCode = if (json.isNull("snCode")) "" else json.optString("snCode").trim(),
             macAddress = json.optString("macAddress", ""),
             phoneSystem = json.optString("phoneSystem", ""),
             version = json.optString("version", ""),
@@ -106,7 +106,6 @@ object HotWaterConfigManager {
             config.accountId == null -> "缺少 accountId"
             config.loginCode.isBlank() -> "缺少 loginCode"
             config.telephone.isBlank() -> "缺少 telephone"
-            config.snCode.isBlank() -> "缺少 snCode"
             else -> null
         }
     }

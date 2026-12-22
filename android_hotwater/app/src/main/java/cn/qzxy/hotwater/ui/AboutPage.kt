@@ -91,6 +91,7 @@ import cn.qzxy.hotwater.AppUpdateCheckResult
 import cn.qzxy.hotwater.AppUpdateInstallResult
 import cn.qzxy.hotwater.AppReleaseNote
 import cn.qzxy.hotwater.BuildConfig
+import androidx.compose.foundation.selection.toggleable
 import cn.qzxy.hotwater.FeedbackCategory
 import cn.qzxy.hotwater.FeedbackClient
 import cn.qzxy.hotwater.FeedbackHistoryEntry
@@ -163,6 +164,9 @@ internal fun MorePage(
     accountName: String = "",
     schoolName: String = "",
     onAccountSettings: (Boolean) -> Unit = {},
+    bathShortcut: Boolean = true,
+    onBathShortcut: (Boolean) -> Unit = {},
+    onOpenBath: () -> Unit = {},
 ) {
     val pageStateHolder = rememberSaveableStateHolder()
     var showAbout by rememberSaveable { mutableStateOf(false) }
@@ -251,6 +255,7 @@ internal fun MorePage(
                             onOpenConfig = onOpenConfig,
                             onAbout = { showAbout = true }, accountName = accountName, schoolName = schoolName,
                             onAccountSettings = onAccountSettings,
+                            bathShortcut = bathShortcut, onBathShortcut = onBathShortcut, onOpenBath = onOpenBath,
                         )
 
                         MorePageDestination.FEEDBACK -> FeedbackPage()
@@ -371,6 +376,9 @@ private fun MoreOverviewPage(
     accountName: String,
     schoolName: String,
     onAccountSettings: (Boolean) -> Unit,
+    bathShortcut: Boolean,
+    onBathShortcut: (Boolean) -> Unit,
+    onOpenBath: () -> Unit,
 ) {
     val tokens = LocalGlassTokens.current
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -407,6 +415,21 @@ private fun MoreOverviewPage(
         CollapsingGlassCard(header = {
             Text("显示与外观", color = tokens.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "首页显示双模式",
+                        color = tokens.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    androidx.compose.material3.TextButton(onClick = onOpenBath) { Text("查看浴室与使用码", color = tokens.accentPrimary) }
+                }
+                androidx.compose.material3.Switch(checked = bathShortcut, onCheckedChange = onBathShortcut,
+                    colors = androidx.compose.material3.SwitchDefaults.colors(
+                        checkedTrackColor = tokens.accentPrimary, checkedThumbColor = tokens.accentButtonText))
+            }
+            MoreDivider()
             MoreActionRow(MoreAction("主题", themePalette.label, Icons.Outlined.Palette,
                 onClick = { onNavigate(MorePageDestination.THEME) }))
             MoreDivider()
@@ -548,7 +571,7 @@ private fun AboutApplicationContent(checkResult: AppUpdateCheckResult?, checking
                     )
                 }
             }
-            MoreActionRow(MoreAction("查看新功能", "主题、桌面小组件与充值", Icons.Outlined.AutoAwesome, onClick = onOpenFeatures))
+            MoreActionRow(MoreAction("查看新功能", "双模式、常用设备、关水结算与反馈日志", Icons.Outlined.AutoAwesome, onClick = onOpenFeatures))
             GlassButton(
                 text = "检查更新",
                 onClick = onCheckForUpdate,
@@ -898,6 +921,7 @@ private fun FeedbackPage() {
     var feedbackSucceeded by rememberSaveable { mutableStateOf(false) }
     var showFeedbackHistory by rememberSaveable { mutableStateOf(false) }
     var feedbackHistory by remember(feedbackHistoryStore) { mutableStateOf(feedbackHistoryStore.load()) }
+    var includeDiagnostics by remember { mutableStateOf(false) }
     var submittingFeedback by remember { mutableStateOf(false) }
 
     val submitFeedback: () -> Unit = submit@{
@@ -926,8 +950,10 @@ private fun FeedbackPage() {
                     category = submittedCategory,
                     email = normalizedEmail,
                     message = normalizedMessage,
+                    includeDiagnostics = includeDiagnostics,
                 )) {
                     is FeedbackSubmitResult.Success -> {
+                        includeDiagnostics = false
                         val historySaved = try {
                             feedbackHistoryStore.save(
                                 FeedbackHistoryEntry(
@@ -1066,6 +1092,24 @@ private fun FeedbackPage() {
             color = tokens.textSecondary,
             fontSize = 12.sp,
         )
+        Row(
+            Modifier.fillMaxWidth().toggleable(
+                value = includeDiagnostics, enabled = !submittingFeedback,
+                role = androidx.compose.ui.semantics.Role.Switch, onValueChange = { includeDiagnostics = it },
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("附带最近日志", color = tokens.textPrimary, fontSize = 15.sp)
+                Text("仅本次提交。含系统 API 级别和最近 15 分钟内最多 40 条操作及结果，不含账号、设备码或请求内容。",
+                    color = tokens.textSecondary, fontSize = 12.sp)
+            }
+            androidx.compose.material3.Switch(
+                checked = includeDiagnostics, onCheckedChange = null, enabled = !submittingFeedback,
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedTrackColor = tokens.accentPrimary, checkedThumbColor = tokens.accentButtonText),
+            )
+        }
         if (feedbackStatus != null) {
             Text(
                 text = feedbackStatus.orEmpty(),
@@ -1504,7 +1548,7 @@ private fun PrivacyPolicyPage() {
         Text("系统公告由项目网站提供，无需登录即可查看。主动提交公告回复时，会发送你选择的选项、填写的文字及该公告独立的匿名标识，用于去重和汇总；不会发送趣智校园账号、手机号或匿名活跃统计标识。请勿在回复中填写敏感信息。自定义背景图片仅保存在本机，不上传服务器。", color = tokens.textSecondary, fontSize = 14.sp, lineHeight = 22.sp)
         PrivacyPolicyHeading(text = "反馈与用户选择")
         Text(
-            text = "提交问题反馈时，仅发送你填写的邮箱、反馈内容、类型和应用版本。请勿在反馈中填写密码、Token、学号或其他不必要的敏感信息。你可以在设置页的“清空所有信息”入口移除应用在本机保存的配置、记录、消息已读状态、反馈、显示设置和引导状态；匿名统计标识会一并删除，再次打开应用时会重新生成匿名标识并继续统计，也可以通过 Android 系统设置清除应用数据。政策内容会在处理方式发生重要变化时更新。",
+            text = "提交问题反馈时，默认发送你填写的邮箱、反馈内容、反馈类型、平台和应用版本。你可以单次选择附带系统 API 级别和本次运行最近 15 分钟内最多 40 条操作事件及相对时间，日志仅在内存中暂存。请勿在反馈中填写密码、Token、学号或其他不必要的敏感信息。你可以在设置页的“清空所有信息”入口移除应用在本机保存的配置、记录、消息已读状态、反馈、显示设置和引导状态；匿名统计标识会一并删除，再次打开应用时会重新生成匿名标识并继续统计，也可以通过 Android 系统设置清除应用数据。政策内容会在处理方式发生重要变化时更新。",
             color = tokens.textSecondary,
             fontSize = 14.sp,
             lineHeight = 22.sp,

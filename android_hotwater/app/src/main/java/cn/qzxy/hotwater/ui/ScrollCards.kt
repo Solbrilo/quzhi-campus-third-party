@@ -124,27 +124,31 @@ internal fun CollapsingGlassCard(
     val tokens = LocalGlassTokens.current
     val radius = LocalThemeGeometry.current.corner(24.dp)
     val customMaterial = LocalThemePalette.current == ThemePalette.CUSTOM
+    val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
     // Placement computes the header and drawing offset together. Only drawing observes
     // the state; no post-layout callback schedules a second placement on the next frame.
     val geometry = remember { PinnedCardGeometry() }
     Layout(modifier = modifier.fillMaxWidth()
         .drawWithContent {
             val offset = geometry.offset.toFloat()
-            val path = Path().apply { addRoundRect(RoundRect(0f, offset, size.width, size.height, CornerRadius(radius.toPx()))) }
+            // Keep clip masks and preset fills bounded too, including the expansion animation.
+            val bottom = minOf(size.height, offset + screenHeight.toPx() + 2 * radius.toPx())
+            val path = Path().apply { addRoundRect(RoundRect(0f, offset, size.width, bottom, CornerRadius(radius.toPx()))) }
             clipPath(path) {
-                // Preset cards keep their original flat surface. Only custom cards
-                // need background blur, rather than a full-card refraction graph.
+                // Presets use a flat fill. Custom panels have a separate viewport-sized backdrop.
                 if (!customMaterial) drawRoundRect(tokens.fallbackSurface,
-                    topLeft = Offset(0f, offset), size = androidx.compose.ui.geometry.Size(size.width, size.height - offset),
+                    topLeft = Offset(0f, offset), size = androidx.compose.ui.geometry.Size(size.width, bottom - offset),
                     cornerRadius = CornerRadius(radius.toPx()))
                 this@drawWithContent.drawContent()
                 drawRoundRect(tokens.borderHi.copy(alpha = .35f),
                     topLeft = androidx.compose.ui.geometry.Offset(.5.dp.toPx(), offset + .5.dp.toPx()),
-                    size = androidx.compose.ui.geometry.Size(size.width - 1.dp.toPx(), (size.height - offset - 1.dp.toPx()).coerceAtLeast(0f)),
+                    size = androidx.compose.ui.geometry.Size(size.width - 1.dp.toPx(), (bottom - offset - 1.dp.toPx()).coerceAtLeast(0f)),
                     cornerRadius = CornerRadius((radius.toPx() - .5.dp.toPx()).coerceAtLeast(0f)),
                     style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
             }
-        }.then(if (customMaterial) Modifier.glassMaterial(GlassMaterial.Panel, 24.dp, clipScrollEdge = false) else Modifier), content = {
+        }, content = {
+        // Never allocate a full-month graphics layer: long statements can exceed the GPU texture limit.
+        if (customMaterial) Box(Modifier.glassMaterial(GlassMaterial.Panel, 24.dp, clipScrollEdge = false))
         Column(Modifier.padding(bodyPadding).drawWithContent {
             clipRect(top = geometry.offset.toFloat()) { this@drawWithContent.drawContent() }
         }, verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
@@ -158,11 +162,18 @@ internal fun CollapsingGlassCard(
             Box(Modifier.padding(headerPadding)) { header() }
         }
     }) { children, constraints ->
-        val body = children[0].measure(constraints.copy(minHeight = 0))
-        val heading = children[1].measure(constraints.copy(minHeight = 0))
-        layout(constraints.maxWidth, body.height + heading.height) {
+        val body = children[children.size - 2].measure(constraints.copy(minHeight = 0))
+        val heading = children.last().measure(constraints.copy(minHeight = 0))
+        val height = body.height + heading.height
+        val backdrop = if (customMaterial) children.first().measure(
+            androidx.compose.ui.unit.Constraints.fixed(constraints.maxWidth,
+                minOf(height, screenHeight.roundToPx() + radius.roundToPx() * 2))
+        ) else null
+        layout(constraints.maxWidth, height) {
             val offset = (viewport?.insetFrom(coordinates) ?: 0f).roundToInt().coerceIn(0, body.height)
             geometry.offset = offset
+            // Stop moving at the real bottom edge so its rounded corners stay aligned.
+            backdrop?.placeRelative(0, minOf(offset, height - backdrop.height))
             body.placeRelative(0, heading.height)
             heading.placeRelative(0, offset)
         }

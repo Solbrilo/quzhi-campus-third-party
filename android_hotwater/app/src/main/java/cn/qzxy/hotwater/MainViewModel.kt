@@ -76,6 +76,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val billsController = ServerBillsController(viewModelScope, HotWaterApi()) { showCredentialExpiryPrompt() }
     val serverBills = billsController.state
 
+    private fun clearBathWork() {
+        bathController.clear()
+        useCodeController.clear()
+        accountBalanceJob?.cancel()
+        walletConfig = null
+        _favorites.value = store.favoriteHeaters
+        _bathShortcut.value = store.bathShortcut
+    }
+
     fun loadServerBills(query: BillQuery, force: Boolean = false) {
         if (store.requiresReauthentication()) {
             // Bills are a read-only surface. If the user already chose to skip the
@@ -130,6 +139,125 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun completeRechargePayment(id: Long, result: AlipayResult) = rechargeController.completePayment(id, result)
     fun closeRecharge() = rechargeController.close()
     fun refreshRechargeBalance() = rechargeController.refreshBalance()
+
+    private val bathController = BathController(
+        scope = viewModelScope,
+        remote = HotWaterApi(),
+        onCredentialExpired = { showCredentialExpiryPrompt() },
+        preferredBathroomId = { store.bathroomId },
+        onBathroomSelected = { store.bathroomId = it },
+    )
+    val bathState = bathController.state
+
+    private val useCodeController = UseCodeController(viewModelScope, HotWaterApi(), onCredentialExpired = { showCredentialExpiryPrompt() })
+    val useCodeState = useCodeController.state
+
+    /** Bath house status and use code only need a logged-in account, not a bound heater. */
+    fun loadBathStatus(force: Boolean = false) {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        bathController.load(store.loadConfig(), force)
+    }
+
+    fun selectBathRoom(bathroomId: Int) {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        bathController.select(store.loadConfig(), bathroomId)
+    }
+
+    /** Local floor filter shared by the bath page and the home card; null means all floors. */
+    fun selectBathFloor(floor: Int?) = bathController.selectFloor(floor)
+
+    /** Re-fetches the selected bath house's devices; used by the home card's refresh button. */
+    fun refreshSelectedBathRoom() {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        val config = store.loadConfig()
+        val selected = bathController.state.value.selectedBathroomId
+        if (selected != null && bathController.state.value.roomsLoaded) {
+            bathController.select(config, selected)
+        } else {
+            bathController.load(config, force = true)
+        }
+    }
+
+    fun loadUseCode(force: Boolean = false) {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        useCodeController.load(store.loadConfig(), force)
+    }
+
+    fun generateUseCode() {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        useCodeController.generate(store.loadConfig())
+    }
+
+    fun claimUseCode() {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        useCodeController.claim(store.loadConfig())
+    }
+
+    fun updateUseCodeStatus(status: Int) {
+        if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
+        useCodeController.setStatus(store.loadConfig(), status)
+    }
+
+    fun discardUseCodeCandidate() = useCodeController.discardCandidate()
+
+    private val _bathShortcut = MutableStateFlow(store.bathShortcut)
+    val bathShortcut = _bathShortcut.asStateFlow()
+    fun setBathShortcut(visible: Boolean) {
+        store.bathShortcut = visible
+        _bathShortcut.value = visible
+    }
+
+    private val _useCodeMode = MutableStateFlow(store.useCodeMode)
+    val useCodeMode = _useCodeMode.asStateFlow()
+    fun setUseCodeMode(selected: Boolean) {
+        store.useCodeMode = selected
+        _useCodeMode.value = selected
+    }
+
+    private val _favorites = MutableStateFlow(store.favoriteHeaters)
+    val favorites = _favorites.asStateFlow()
+
+    fun editFavorite(code: String, name: String?) {
+        val config = store.loadConfig()
+        if (!config.hasAccount() || store.requiresReauthentication() || _busy.value) return
+        val existing = store.favoriteHeaters
+        if (code != config.snCode && code !in existing) return
+        if (QrCodeParser.normalizeSnCode(code) != code) return
+        val next = if (name == null) existing - code else {
+            val label = name.trim().take(24).ifBlank { return }
+            existing + (code to label)
+        }
+        store.favoriteHeaters = next
+        _favorites.value = next
+    }
+
+    private var accountBalanceJob: Job? = null
+    private var walletConfig: HotWaterConfig? = null
+    private fun refreshUnboundBalance(config: HotWaterConfig, announce: Boolean) {
+        if (accountBalanceJob?.isActive == true && walletConfig == config) return
+        accountBalanceJob?.cancel()
+        walletConfig = config
+        accountBalanceJob = viewModelScope.launch {
+            try {
+                val response = HotWaterApi().balance(config)
+                if (config != store.loadConfig() || store.requiresReauthentication()) return@launch
+                publishWallet(config, RechargeProtocol.balance(response))
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                if (config != store.loadConfig()) return@launch
+                if (error is CredentialExpiredException) showCredentialExpiryPrompt()
+                else if (announce) reportFeedback(FeedbackEvent.FeedbackType.WARNING, "余额刷新失败，请稍后重试")
+            }
+        }
+    }
+
+    private fun publishWallet(config: HotWaterConfig, value: Double) {
+        if (!store.isConfigCurrent(config) || store.requiresReauthentication()) return
+        val current = _snapshot.value ?: buildPlaceholderSnapshot(config)
+        if (current.hasCachedOrder || current.closeBalance?.let { it.charge == null } == true ||
+            store.loadPendingSettlements().isNotEmpty()) return
+        _snapshot.value = current.copy(balanceYuan = value, balanceLabel = "%.2f".format(java.util.Locale.CHINA, value))
+    }
 
     private val _accountProfile = MutableStateFlow(AccountProfile())
     val accountProfile = _accountProfile.asStateFlow()
@@ -268,10 +396,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     reportFeedback(FeedbackEvent.FeedbackType.ERROR, "退出登录失败，请重试")
                     return@withDeviceControl
                 }
+                clearBathWork()
                 billsController.clear()
                 clearAccountWork()
                 messagesController.clear()
                 rechargeController.clear()
+                RecentDiagnostics.clear()
                 _config.value = HotWaterConfig()
                 _snapshot.value = buildPlaceholderSnapshot(_config.value)
                 _credentialExpired.value = false
@@ -350,11 +480,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var busyOwner: BusyOwner? = null
 
     init {
-        viewModelScope.launch { config.collect { rechargeController.synchronizeAccount() } }
+        viewModelScope.launch {
+            config.collect {
+                rechargeController.synchronizeAccount()
+                _favorites.value = store.favoriteHeaters
+                _bathShortcut.value = store.bathShortcut
+                _useCodeMode.value = store.useCodeMode
+                bathController.bind(it)
+                useCodeController.bind(it)
+            }
+        }
     }
 
     fun initialize() {
         if (initialized) return
+        RecentDiagnostics.record(DiagnosticEvent.START)
         initialized = true
         val preparedConfig = persistRuntimeInfoIfNeeded(store.loadConfig())
         _config.value = preparedConfig
@@ -365,7 +505,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (store.requiresReauthentication()) {
             showCredentialExpiryPrompt(force = true)
-        } else if (preparedConfig.isComplete()) {
+        } else if (preparedConfig.hasAccount()) {
             refreshBalance(announce = false)
         } else {
             _statusMessage.value = "请先到配置页填写参数。"
@@ -374,36 +514,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshBalance(
         announce: Boolean = true,
-        recordHistory: Boolean = true,
+        recordHistory: Boolean = announce,
     ) {
+        val current = store.loadConfig()
+        if (!current.hasAccount() && !announce) return
+        if (controlOffline()) {
+            if (announce) reportFeedback(FeedbackEvent.FeedbackType.WARNING, "当前无网络，请联网后刷新余额。")
+            return
+        }
+        if (!current.isComplete() && current.hasAccount() && !store.requiresReauthentication()) {
+            refreshUnboundBalance(current, announce)
+            return
+        }
         runOperation(
             busyMessage = if (announce) "正在刷新余额…" else "正在同步余额…",
             operationType = OperationHistory.OperationType.REFRESH,
             announceSuccess = announce,
             recordHistory = recordHistory,
         ) { config ->
-            repository.check(config)
+            repository.check(config) { balance ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                    publishWallet(config, balance)
+                }
+            }
         }
     }
 
+    private fun controlOffline(): Boolean = getApplication<Application>().isOffline()
+
+    fun rejectOfflineCommand(): Boolean {
+        if (!controlOffline()) return false
+        val closing = _snapshot.value?.hasCachedOrder == true || !store.loadOrderNo().isNullOrBlank()
+        val message = HotWaterUiText.offlineCommand(closing)
+        _statusMessage.value = message
+        _snapshot.value = _snapshot.value?.copy(statusLabel = message)
+        if (closing) _feedbackEvent.value = null
+        else reportFeedback(FeedbackEvent.FeedbackType.WARNING, message)
+        return true
+    }
+
     fun toggle() {
+        if (rejectOfflineCommand()) return
         val shouldClose = _snapshot.value?.hasCachedOrder == true || !store.loadOrderNo().isNullOrBlank()
         val operationType = if (shouldClose) OperationHistory.OperationType.CLOSE else OperationHistory.OperationType.OPEN
         runOperation(
             busyMessage = if (shouldClose) "正在关闭热水…" else "正在开启热水…",
             operationType = operationType,
-            announceSuccess = true,
+            announceSuccess = !shouldClose,
         ) { config ->
             if (shouldClose) repository.close(config) else repository.open(config)
         }
     }
 
     fun shouldShowLowBalanceOpenWarning(): Boolean {
-        if (_snapshot.value?.hasCachedOrder == true || !store.loadOrderNo().isNullOrBlank()) {
+        if (!store.loadConfig().isComplete() || _snapshot.value?.hasCachedOrder == true || !store.loadOrderNo().isNullOrBlank()) {
             return false
         }
         val snapshot = _snapshot.value ?: return false
         return snapshot.balanceYuan?.let { it < LOW_BALANCE_WARNING_YUAN } == true
+    }
+
+    suspend fun receiptBill(receipt: CloseBalance): ServerBill? {
+        val order = receipt.orderNo ?: return null
+        val config = store.loadConfig()
+        val generation = store.loadStateGeneration()
+        if (store.requiresReauthentication() || !config.hasAccount()) return null
+        val remote = HotWaterApi()
+        for (period in billPeriods(receipt.historyId ?: return null, receipt.startedAt)) {
+            try {
+                val bills = ServerBillParser.parse(remote.billList(config, period.toString()), period)
+                if (!store.isConfigCurrent(config) || generation != store.loadStateGeneration()) return null
+                bills.firstOrNull { it.orderNo == order }?.let { return it }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: CredentialExpiredException) {
+                if (store.isConfigCurrent(config)) showCredentialExpiryPrompt()
+                return null
+            } catch (_: Exception) { return null }
+        }
+        return null
     }
 
     fun clearFeedbackEvent() {
@@ -411,14 +599,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveConfig(rawConfig: HotWaterConfig) {
+        val previous = persistRuntimeInfoIfNeeded(store.loadConfig())
+        val prepared = persistRuntimeInfoIfNeeded(rawConfig)
+        if (previous.snCode != prepared.snCode) {
+            val pending = store.loadPendingSettlements()
+            val blocked = DeviceSwitchPolicy.blockingMessage(previous, prepared.snCode, store.loadOrderNo(),
+                store.loadUsageSession(), pending)
+            if (blocked != null || pending.isNotEmpty()) {
+                reportFeedback(FeedbackEvent.FeedbackType.WARNING, blocked ?: "账单尚未结算，请稍后再更改设备")
+                return
+            }
+        }
         clearAccountWork()
         cancelNearbyPairing()
         stopNearbyScan()
         invalidateLoginRequest()
         settlementSyncJob?.cancel()
         settlementSyncJob = null
-        val previous = persistRuntimeInfoIfNeeded(store.loadConfig())
-        val prepared = persistRuntimeInfoIfNeeded(rawConfig)
         if (previous.hasDifferentIdentityFrom(prepared)) {
             ++operationGeneration
             operationJob?.cancel()
@@ -427,7 +624,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         store.saveConfig(prepared)
         billsController.bind(prepared)
-        if (prepared.isComplete()) {
+        if (prepared.hasAccount()) {
             // A complete imported/manual configuration is an explicit replacement for an expired
             // credential. Keep the user in the app and let the next request validate it normally.
             store.clearCredentialsExpired()
@@ -441,7 +638,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _snapshot.value = buildPlaceholderSnapshot(prepared)
         store.saveWidgetState(
             title = "配置已就绪",
-            message = "桌面小组件和主按钮现在都可以直接使用。",
+            message = if (prepared.isComplete()) "可使用小组件和主按钮。" else "账号已保存，绑定设备后可远程开关热水。",
             isBusy = false,
         )
         HotWaterWidgetUi.updateAllWidgets(getApplication())
@@ -450,7 +647,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             type = FeedbackEvent.FeedbackType.SUCCESS,
             message = "配置已保存",
         )
-        if (prepared.isComplete()) {
+        if (prepared.hasAccount()) {
             refreshBalance(announce = false)
         }
     }
@@ -513,6 +710,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startNearbyScan(owner: Any) {
         stopNearbyScan()
+        RecentDiagnostics.record(DiagnosticEvent.SCAN)
         nearbyScanOwner = owner
         val generation = ++nearbyScanGeneration
         val lookupJob = kotlinx.coroutines.SupervisorJob(viewModelScope.coroutineContext[Job])
@@ -520,6 +718,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val lookupScope = kotlinx.coroutines.CoroutineScope(viewModelScope.coroutineContext + lookupJob)
         val lookupPermits = kotlinx.coroutines.sync.Semaphore(3)
         val lookupConfig = store.loadConfig()
+        val canIdentify = lookupConfig.hasAccount() && !controlOffline()
         val queriedAddresses = mutableSetOf<String>()
         _nearbyDevices.value = emptyList()
         _nearbyScanState.value = NearbyScanState(scanning = true)
@@ -530,11 +729,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val previous = _nearbyDevices.value.firstOrNull { it.normalizedMac == device.normalizedMac }
                     _nearbyDevices.value = (_nearbyDevices.value.filterNot { it.normalizedMac == device.normalizedMac } +
                         device.copy(binding = previous?.binding)).sortedByDescending { it.rssi }
-                    if (lookupConfig.hasAccount() && queriedAddresses.size < 40 && queriedAddresses.add(device.normalizedMac)) {
+                    if (canIdentify && queriedAddresses.size < 40 && queriedAddresses.add(device.normalizedMac)) {
                         lookupScope.launch {
                             val binding = try {
                                 lookupPermits.withPermit {
-                                    NearbyDevicePayload.parseBinding(nearbyDeviceApi.deviceInfoForMac(lookupConfig, device.macAddress))
+                                    NearbyDevicePayload.lookup(device.macAddress) { nearbyDeviceApi.deviceInfoForMac(lookupConfig, it) }
                                 }
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { null }
@@ -548,10 +747,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             },
             onFinished = {
-                if (generation == nearbyScanGeneration) _nearbyScanState.value = _nearbyScanState.value.copy(scanning = false)
+                if (generation == nearbyScanGeneration) {
+                    RecentDiagnostics.record(if (_nearbyDevices.value.isEmpty()) DiagnosticEvent.SCAN_EMPTY else DiagnosticEvent.SCAN_FOUND)
+                    _nearbyScanState.value = _nearbyScanState.value.copy(scanning = false)
+                }
             },
             onError = { message ->
-                if (generation == nearbyScanGeneration) _nearbyScanState.value = NearbyScanState(message = message)
+                if (generation == nearbyScanGeneration) {
+                    RecentDiagnostics.record(DiagnosticEvent.SCAN_ERROR)
+                    _nearbyScanState.value = NearbyScanState(message = message)
+                }
             },
         )
         nearbyScanner = scanner
@@ -586,6 +791,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun pairNearbyDevice(device: NearbyDevice) {
         val code = device.macAddress
         if (_busy.value || _nearbyPairState.value.loading) return
+        if (controlOffline()) {
+            _nearbyPairState.value = NearbyPairState(message = "蓝牙已发现设备，请联网后再绑定。")
+            return
+        }
         val normalized = QrCodeParser.normalizeSnCode(code)
         if (normalized == null) { _nearbyPairState.value = NearbyPairState(message = "设备码格式无效"); return }
         val baseConfig = store.loadConfig()
@@ -596,11 +805,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val stateGeneration = store.loadStateGeneration()
         val generation = ++nearbyPairGeneration
         stopNearbyScan()
+        RecentDiagnostics.record(DiagnosticEvent.PAIR)
         acquireBusy(BusyOwner.NEARBY_PAIR)
         _nearbyPairState.value = NearbyPairState(loading = true)
         nearbyPairJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val binding = NearbyDevicePayload.parseBinding(nearbyDeviceApi.deviceInfoForMac(baseConfig, code))
+                val binding = NearbyDevicePayload.lookup(code) { nearbyDeviceApi.deviceInfoForMac(baseConfig, it) }
                 val committed = HotWaterRepository.withDeviceControl {
                     if (generation != nearbyPairGeneration || stateGeneration != store.loadStateGeneration() ||
                         store.loadConfig() != baseConfig) return@withDeviceControl false
@@ -635,6 +845,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         type = FeedbackEvent.FeedbackType.SUCCESS,
                         message = message,
                     )
+                    RecentDiagnostics.record(DiagnosticEvent.PAIR_OK)
                     _nearbyPairState.value = NearbyPairState(success = true, message = message)
                 } else {
                     _nearbyPairState.value = NearbyPairState(message = "账号或设备配置已更新，请重新选择")
@@ -646,7 +857,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     showCredentialExpiryPrompt(force = true)
                 }
             } catch (error: Exception) {
-                if (generation == nearbyPairGeneration) _nearbyPairState.value = NearbyPairState(message = HotWaterUiText.summarizeError(error))
+                if (generation == nearbyPairGeneration) {
+                    RecentDiagnostics.record(DiagnosticEvent.PAIR_ERROR)
+                    _nearbyPairState.value = NearbyPairState(message = HotWaterUiText.summarizeError(error))
+                }
             } finally {
                 if (generation == nearbyPairGeneration) { releaseBusy(BusyOwner.NEARBY_PAIR); nearbyPairJob = null }
             }
@@ -840,6 +1054,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         busyOwner = null
         _busy.value = false
 
+        RecentDiagnostics.clear()
         val storeCleared = store.clearAll()
         val feedbackStoreCleared = runCatching {
             FeedbackHistoryStore(appContext).clear()
@@ -847,6 +1062,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val messagesCleared = messagePreferences.clear()
         val allStoresCleared = storeCleared && feedbackStoreCleared && messagesCleared
 
+        clearBathWork()
         billsController.clear()
         messagesController.clear()
         _smsCodeState.value = SmsCodeState()
@@ -898,6 +1114,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         cancelNearbyPairing()
         stopNearbyScan()
+        clearBathWork()
         billsController.clear()
         HotWaterSettlementSyncScheduler.cancel(getApplication())
         val previousOperation = operationJob
@@ -941,39 +1158,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (existing.hasDifferentIdentityFrom(prepared)) store.clearActiveUsageState()
                 HotWaterSettlementSyncScheduler.cancel(getApplication())
                 store.saveConfig(prepared)
-                billsController.bind(prepared)
                 store.clearCredentialsExpired()
-                loadMessages(announce = true)
                 _credentialExpired.value = false
                 credentialExpiryPrompted = false
                 credentialExpirySkipped = false
                 _config.value = prepared
-                messagesController.bind(prepared)
                 _snapshot.value = buildPlaceholderSnapshot(prepared)
-                syncNotificationState()
-                if (store.loadPendingSettlements().isNotEmpty()) {
-                    HotWaterSettlementSyncScheduler.enqueue(getApplication())
-                }
-
-                if (prepared.snCode.isBlank()) {
-                    val message = "登录成功，账号字段已自动填充；还需选择或扫码绑定设备。"
-                    _statusMessage.value = message
-                    syncWidgetStatus("等待绑定设备", message)
-                    _feedbackEvent.value = FeedbackEvent(FeedbackEvent.FeedbackType.WARNING, message)
-                    _qzxyLoginState.value = QzxyLoginState(success = true, message = message)
-                } else {
-                    _statusMessage.value = "趣智校园登录成功，账号和设备配置已保存。"
-                    syncWidgetStatus("登录配置已保存", "正在刷新账户信息...")
-                    _feedbackEvent.value = FeedbackEvent(
-                        FeedbackEvent.FeedbackType.SUCCESS,
-                        "趣智校园登录成功，已自动填充配置",
-                    )
-                    _qzxyLoginState.value = QzxyLoginState(
-                        success = true,
-                        message = "趣智校园登录成功，已自动填充配置",
-                    )
-                    shouldRefresh = true
-                }
+                val message = if (prepared.snCode.isBlank()) "登录成功，可查看使用码或绑定热水器。"
+                    else "趣智校园登录成功，已自动填充配置"
+                _statusMessage.value = message
+                _feedbackEvent.value = FeedbackEvent(FeedbackEvent.FeedbackType.SUCCESS, message)
+                _qzxyLoginState.value = QzxyLoginState(success = true, message = message)
+                shouldRefresh = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -991,15 +1187,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     qzxyLoginJob = null
                 }
             }
-            if (generation == qzxyLoginGeneration && shouldRefresh) refreshBalance(announce = false)
+            if (generation != qzxyLoginGeneration || !shouldRefresh) return@launch
+            // Account persistence completes login. Each secondary surface can recover independently.
+            val saved = _config.value
+            billsController.bind(saved)
+            messagesController.bind(saved)
+            refreshBalance(announce = false)
+            afterLogin { loadMessages(announce = false) }
+            afterLogin { syncNotificationState() }
+            afterLogin { syncWidgetStatus("登录配置已保存", "正在刷新账户信息…") }
+            afterLogin {
+                if (store.loadPendingSettlements().isNotEmpty()) HotWaterSettlementSyncScheduler.enqueue(getApplication())
+            }
         }
         qzxyLoginJob = loginJob
         loginJob.start()
     }
 
+    private inline fun afterLogin(sync: () -> Unit) {
+        try { sync() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { RecentDiagnostics.record(DiagnosticEvent.ERROR) }
+    }
+
     fun toggleWhenIdle() {
+        // Permission callbacks are requests to open. Never convert one into a close after a refresh.
+        val target = store.loadConfig()
+        val generation = store.loadStateGeneration()
         viewModelScope.launch {
             while (_busy.value) delay(50L)
+            if (store.loadStateGeneration() != generation || !store.isConfigCurrent(target) ||
+                _snapshot.value?.hasCachedOrder == true || !store.loadOrderNo().isNullOrBlank()) return@launch
             toggle()
         }
     }
@@ -1037,17 +1255,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         settlementSyncJob = null
         acquireBusy(BusyOwner.OPERATION)
         _statusMessage.value = busyMessage
+        val closing = operationType == OperationHistory.OperationType.CLOSE
+        RecentDiagnostics.record(when (operationType) {
+            OperationHistory.OperationType.OPEN -> DiagnosticEvent.OPEN
+            OperationHistory.OperationType.CLOSE -> DiagnosticEvent.CLOSE
+            OperationHistory.OperationType.REFRESH -> DiagnosticEvent.REFRESH
+        })
+        if (closing) {
+            _feedbackEvent.value = null
+            val current = _snapshot.value ?: buildPlaceholderSnapshot(preparedConfig)
+            _snapshot.value = current.copy(closeBalance = CloseBalance(current.balanceLabel))
+        }
 
         val generation = ++operationGeneration
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val result = block(preparedConfig)
                 if (generation != operationGeneration) return@launch
-                _snapshot.value = result.snapshot ?: buildPlaceholderSnapshot(preparedConfig)
+                RecentDiagnostics.record(when (result.outcome) {
+                    OperationOutcome.SUCCESS -> DiagnosticEvent.SUCCESS
+                    OperationOutcome.PENDING -> DiagnosticEvent.PENDING
+                    OperationOutcome.WARNING -> DiagnosticEvent.WARNING
+                })
                 val summary = HotWaterUiText.firstMeaningfulLine(result.summary)
                 _statusMessage.value = summary
-                syncWidgetStatus(result.title, result.summary)
-                syncNotificationState()
                 if (announceSuccess) {
                     val feedbackType = when (result.outcome) {
                         OperationOutcome.SUCCESS -> FeedbackEvent.FeedbackType.SUCCESS
@@ -1068,6 +1299,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     store.saveOperationResultHistory(historyType, result)
                     NotificationHelper.notifyOperation(getApplication(), historyType, result)
                 }
+                val next = result.snapshot ?: buildPlaceholderSnapshot(preparedConfig)
+                val current = _snapshot.value
+                val presentation = when {
+                    result.automaticClose && result.historyId != null ->
+                        CloseBalance(current?.balanceLabel ?: "--", result.historyId,
+                            orderNo = result.closedOrderNo ?: next.autoClosedOrderNo)
+                    closing && result.historyId != null -> current?.closeBalance?.copy(historyId = result.historyId, orderNo = result.closedOrderNo)
+                    !closing && !next.hasCachedOrder -> current?.closeBalance
+                    else -> null
+                }
+                _snapshot.value = when {
+                    closing && result.historyId == null && current != null && next.balanceYuan == null ->
+                        next.copy(balanceYuan = current.balanceYuan, balanceLabel = current.balanceLabel)
+                    else -> next.withCloseBalance(presentation)
+                }
+                syncWidgetStatus(result.title, result.summary)
+                syncNotificationState()
                 if ((operationType == OperationHistory.OperationType.CLOSE || result.automaticClose) && serverBills.value.loaded) {
                     loadServerBills(serverBills.value.query, force = true)
                 }
@@ -1093,12 +1341,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     showCredentialExpiryPrompt(force = true)
                     return@launch
                 }
-                _snapshot.value?.let { store.saveWidgetSnapshot(it.copy(isDeviceOnline = false), store.loadStateGeneration()) }
+                _snapshot.value?.let { store.saveWidgetSnapshot(it.copy(isDeviceOnline = null), store.loadStateGeneration()) }
                 HotWaterWidgetUi.updateAllWidgets(getApplication())
-                if (recordHistory) {
-                    _snapshot.value = buildPlaceholderSnapshot(preparedConfig).copy(isDeviceOnline = false)
-                }
+                RecentDiagnostics.record(DiagnosticEvent.ERROR)
                 val message = HotWaterUiText.summarizeError(error)
+                if (closing) {
+                    _snapshot.value = (_snapshot.value ?: buildPlaceholderSnapshot(preparedConfig)).copy(
+                        closeBalance = null, statusLabel = when {
+                            HotWaterUiText.isDnsFailure(error) -> "关水未确认，服务地址解析失败，请切换网络并刷新状态。"
+                            message.startsWith("设备订单已变化") -> message
+                            else -> "关水未确认，请刷新设备状态"
+                        }, isDeviceOnline = null,
+                    )
+                } else if (_snapshot.value?.closeBalance?.historyId == null) {
+                    val prior = _snapshot.value ?: buildPlaceholderSnapshot(preparedConfig)
+                    val status = when {
+                        HotWaterUiText.isDnsFailure(error) -> message
+                        operationType == OperationHistory.OperationType.REFRESH -> "设备状态暂未更新，请稍后刷新。"
+                        else -> "开水未确认，请刷新设备状态。"
+                    }
+                    _snapshot.value = prior.copy(isDeviceOnline = null, statusLabel = status)
+                }
                 if (recordHistory) {
                     _statusMessage.value = message
                     syncWidgetStatus("操作失败", message)
@@ -1109,8 +1372,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         message = message,
                     )
                     store.saveHistory(history)
-                    // 触发失败反馈
-                    _feedbackEvent.value = FeedbackEvent(
+                    if (!closing) _feedbackEvent.value = FeedbackEvent(
                         type = FeedbackEvent.FeedbackType.ERROR,
                         message = message,
                     )
@@ -1124,6 +1386,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         operationJob = job
         job.start()
+    }
+
+    private fun DashboardSnapshot.withCloseBalance(previous: CloseBalance?): DashboardSnapshot {
+        if (previous == null) return this
+        val updated = previous.reconcile(this, store.loadPendingSettlements(), store::loadHistory)
+        if (updated?.charge != null && previous.charge == null) RecentDiagnostics.record(DiagnosticEvent.SETTLED)
+        return copy(closeBalance = updated)
     }
 
     private fun schedulePostCloseSync(
@@ -1149,7 +1418,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (operationGenerationAtClose != operationGeneration) return@launch
 
-                result.snapshot?.let { _snapshot.value = it }
+                result.snapshot?.let { _snapshot.value = it.withCloseBalance(_snapshot.value?.closeBalance) }
                 syncNotificationState()
                 if (store.loadPendingSettlements().none { it.historyId == historyId }) {
                     if (serverBills.value.loaded) loadServerBills(serverBills.value.query, force = true)
@@ -1165,9 +1434,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // request is only allowed to override the user's explicit "skip" choice.
         if (_credentialExpired.value && credentialExpiryPrompted) return
         if (credentialExpirySkipped && !force) return
+        RecentDiagnostics.record(DiagnosticEvent.AUTH_EXPIRED)
         credentialExpiryPrompted = true
         credentialExpirySkipped = false
         messagesController.clear()
+        clearBathWork()
         billsController.clear()
         cancelNearbyPairing()
         stopNearbyScan()
@@ -1214,10 +1485,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             userLabel = config.telephone.takeIf { it.isNotBlank() }
                 ?.let { HotWaterConfig.maskMiddle(it, 3, 4) }
                 ?: "未填写账号",
-            deviceName = "热水设备待刷新",
+            deviceName = if (config.snCode.isBlank()) "尚未绑定设备" else "热水设备待刷新",
             locationLabel = if (config.isComplete()) "点刷新余额后自动识别宿舍位置" else "先完成配置后再自动识别",
             statusLabel = when {
-                !config.isComplete() -> "当前配置还不完整。"
+                config.hasAccount() && !config.isComplete() -> "可直接使用浴室与使用码，远程开水需先绑定设备。"
+                !config.isComplete() -> "请先登录校园账户。"
                 !cachedOrderNo.isNullOrBlank() -> "已缓存订单号，主按钮现在会显示为关。"
                 else -> "当前没有缓存订单号，主按钮现在会显示为开。"
             },
@@ -1236,10 +1508,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             skipIfBusy = true,
         )
         HotWaterWidgetUi.updateAllWidgets(getApplication())
-        TileService.requestListeningState(
-            getApplication(),
-            ComponentName(getApplication(), HotWaterTileService::class.java),
-        )
+        try {
+            TileService.requestListeningState(
+                getApplication(), ComponentName(getApplication(), HotWaterTileService::class.java),
+            )
+        } catch (_: RuntimeException) {
+            // Some ROMs reject listening requests when the tile has not been added.
+        }
     }
 
     private fun syncNotificationState() {

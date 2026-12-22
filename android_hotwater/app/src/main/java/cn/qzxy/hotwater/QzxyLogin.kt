@@ -150,6 +150,7 @@ class QzxyLoginApi(
     companion object {
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
+                .dns(CampusDns())
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(10, TimeUnit.SECONDS)
                 .writeTimeout(10, TimeUnit.SECONDS)
