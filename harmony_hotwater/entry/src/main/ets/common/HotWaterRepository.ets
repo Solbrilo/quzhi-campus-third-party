@@ -1,5 +1,5 @@
+import { RecentDiagnostics } from './RecentDiagnostics'
 import http from '@ohos.net.http'
-import { ArkTSUtils } from '@kit.ArkTS'
 import {
   ConsumptionRecord,
   DashboardSnapshot,
@@ -8,7 +8,7 @@ import {
   PendingSettlement,
   UsageSession
 } from './HotWaterModels'
-import { HotWaterStore } from './HotWaterStore'
+import { DEVICE_WORKFLOW_LOCK, HotWaterStore } from './HotWaterStore'
 import { ConsumptionSettlement } from './ConsumptionSettlement'
 import { HotWaterPayload } from './HotWaterPayload'
 
@@ -26,7 +26,7 @@ const PROVISIONAL_OPENING_MAX_AGE_MS: number = 2 * 60 * 1000
 // Keep a conservative guard against a transient empty-order response. The server's
 // observed idle auto-close window is about five minutes.
 const MIN_AUTO_CLOSE_USAGE_AGE_MS: number = 5 * 60 * 1000
-const DEVICE_WORKFLOW_LOCK = ArkTSUtils.locks.AsyncLock.request('cn.qzxy.hotwater.device-workflow')
+
 
 interface RequestHeaders {
   Accept?: string
@@ -41,8 +41,23 @@ export class HotWaterRepository {
     this.store = store
   }
 
+  private async requireCurrent(config: HotWaterConfig): Promise<void> {
+    const stored = await this.store.loadConfig()
+    if (!HotWaterConfig.hasSameRuntimeIdentity(stored, config) || stored.loginCode !== config.loginCode) {
+      throw new Error('配置已更新，请刷新后重试')
+    }
+  }
+
+  async wallet(config: HotWaterConfig): Promise<number> {
+    if (!config.hasAccount()) throw new Error('请先登录')
+    return this.fetchBalanceYuan(config)
+  }
+
   async check(config: HotWaterConfig): Promise<OperationResult> {
-    return await DEVICE_WORKFLOW_LOCK.lockAsync(async () => await this.checkExclusive(config))
+    return await DEVICE_WORKFLOW_LOCK.lockAsync(async () => {
+      await this.requireCurrent(config)
+      return this.checkExclusive(config)
+    })
   }
 
   private async checkExclusive(config: HotWaterConfig): Promise<OperationResult> {
@@ -63,7 +78,10 @@ export class HotWaterRepository {
   }
 
   async open(config: HotWaterConfig): Promise<OperationResult> {
-    return await DEVICE_WORKFLOW_LOCK.lockAsync(async () => await this.openExclusive(config))
+    return await DEVICE_WORKFLOW_LOCK.lockAsync(async () => {
+      await this.requireCurrent(config)
+      return this.openExclusive(config)
+    })
   }
 
   private async openExclusive(config: HotWaterConfig): Promise<OperationResult> {
@@ -247,7 +265,10 @@ export class HotWaterRepository {
   }
 
   async close(config: HotWaterConfig): Promise<OperationResult> {
-    return await DEVICE_WORKFLOW_LOCK.lockAsync(async () => await this.closeExclusive(config))
+    return await DEVICE_WORKFLOW_LOCK.lockAsync(async () => {
+      await this.requireCurrent(config)
+      return this.closeExclusive(config)
+    })
   }
 
   private async closeExclusive(config: HotWaterConfig): Promise<OperationResult> {
@@ -1001,7 +1022,7 @@ export class HotWaterRepository {
         expectDataType: http.HttpDataType.STRING,
         header: headers
       }
-      const response = await client.request(url, options)
+      const response = await RecentDiagnostics.trackHttp(client.request(url, options))
       const responseText = String(response.result)
       if (HotWaterPayload.isCredentialExpiredResponse(responseText, response.responseCode)) {
         throw new Error(HotWaterPayload.CREDENTIAL_EXPIRED_MESSAGE)

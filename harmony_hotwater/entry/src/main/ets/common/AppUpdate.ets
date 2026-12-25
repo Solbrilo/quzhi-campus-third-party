@@ -1,4 +1,7 @@
 import http from '@ohos.net.http'
+import fs from '@ohos.file.fs'
+import picker from '@ohos.file.picker'
+import type common from '@ohos.app.ability.common'
 
 export enum UpdateCheckState {
   IDLE = 0,
@@ -9,7 +12,17 @@ export enum UpdateCheckState {
   FAILED = 5
 }
 
+export function harmonyPackageName(version: string): string {
+  return 'hotwater-harmony-v' + version + '.hap'
+}
+
+export function isHarmonyPackageUrl(value: string, version: string): boolean {
+  return /^\d+\.\d+\.\d+$/.test(version) &&
+    value.split(/[?#]/)[0] === GITEE_PROJECT + '/releases/download/v' + version + '/' + harmonyPackageName(version)
+}
+
 export class HarmonyUpdateInfo {
+  packageUrl: string = ''
   versionName: string = ''
   releaseNotes: string = ''
 }
@@ -54,7 +67,17 @@ export class GiteeUpdateRepository {
       return result
     }
 
-    const latest = this.findLatestHarmonyRelease(releasesResult.releases)
+    return this.selectUpdate(releasesResult.releases, currentVersion)
+  }
+
+  selectUpdate(releases: Object[], currentVersion: string): UpdateCheckResult {
+    const result = new UpdateCheckResult()
+    if (!/^\d+\.\d+\.\d+$/.test(currentVersion)) {
+      result.state = UpdateCheckState.FAILED
+      result.message = '无法读取当前版本，请重新打开关于应用。'
+      return result
+    }
+    const latest = this.findLatestHarmonyRelease(releases)
     if (!latest) {
       result.state = UpdateCheckState.NO_RELEASE
       result.message = '暂无已发布的 HarmonyOS 版本。'
@@ -73,18 +96,19 @@ export class GiteeUpdateRepository {
       return result
     }
     const packageUrl = this.findHarmonyPackageUrl(latest, versionName)
-    if (!this.isHarmonyPackageUrl(packageUrl, versionName)) {
+    if (!isHarmonyPackageUrl(packageUrl, versionName)) {
       result.state = UpdateCheckState.INVALID_RELEASE
       result.message = '当前 HarmonyOS 更新包尚未发布，已忽略。'
       return result
     }
 
     const update = new HarmonyUpdateInfo()
+    update.packageUrl = packageUrl
     update.versionName = versionName
     update.releaseNotes = String(latest['body'] ?? '').trim()
     result.state = UpdateCheckState.UPDATE_AVAILABLE
     result.update = update
-    result.message = `已发布 v${versionName}，请下载 HarmonyOS HAP 手动更新。`
+    result.message = `发现新版本 v${versionName}，保存后请在 HAP Store 中签名安装。`
     return result
   }
 
@@ -151,7 +175,7 @@ export class GiteeUpdateRepository {
   private parseReleaseLogs(value: Object[]): HarmonyReleaseLog[] {
     const releases: HarmonyReleaseLog[] = []
     for (let index = 0; index < value.length; index++) {
-      const source = this.asRecord(value[index])
+      const source = this.publishedRelease(value[index])
       if (!source) {
         continue
       }
@@ -203,23 +227,23 @@ export class GiteeUpdateRepository {
     return value as Record<string, Object>
   }
 
-  private isHarmonyPackageUrl(value: string, versionName: string): boolean {
-    const path = value.split(/[?#]/)[0]
-    return /^https:\/\/.+/.test(value) &&
-      path.endsWith(`hotwater-harmony-v${versionName}.hap`)
+  private publishedRelease(value: Object): Record<string, Object> | null {
+    const release = this.asRecord(value)
+    if (!release || release['prerelease'] === true || release['draft'] === true) return null
+    return release
   }
 
   private findLatestHarmonyRelease(releases: Object[]): Record<string, Object> | null {
     let latest: Record<string, Object> | null = null
     let latestVersion = ''
     for (let index = 0; index < releases.length; index++) {
-      const release = this.asRecord(releases[index])
+      const release = this.publishedRelease(releases[index])
       if (!release) {
         continue
       }
       const versionName = this.parseReleaseVersion(String(release['tag_name'] ?? ''))
       if (versionName.length === 0 ||
-        !this.isHarmonyPackageUrl(this.findHarmonyPackageUrl(release, versionName), versionName)) {
+        !this.findHarmonyPackageUrl(release, versionName)) {
         continue
       }
       if (latest === null || this.compareVersions(versionName, latestVersion) > 0) {
@@ -243,15 +267,11 @@ export class GiteeUpdateRepository {
       }
       const name = String(asset['name'] ?? '').trim()
       const url = String(asset['browser_download_url'] ?? '').trim()
-      if (this.isHarmonyPackageName(name, versionName) && this.isHarmonyPackageUrl(url, versionName)) {
+      if (name === harmonyPackageName(versionName) && isHarmonyPackageUrl(url, versionName)) {
         return url
       }
     }
     return ''
-  }
-
-  private isHarmonyPackageName(value: string, versionName: string): boolean {
-    return value === `hotwater-harmony-v${versionName}.hap`
   }
 
   private parseReleaseVersion(tag: string): string {
@@ -275,5 +295,168 @@ export class GiteeUpdateRepository {
   }
 }
 
+const GITEE_PROJECT = 'https://gitee.com/Solbrilo/quzhi-campus-third-party'
 const GITEE_RELEASES_URL: string =
   'https://gitee.com/api/v5/repos/Solbrilo/quzhi-campus-third-party/releases?per_page=100&page=1'
+
+// Reject login pages, truncated ZIPs and non-HAP downloads before asking for a destination.
+// The system installer is responsible for validating the signature and update identity.
+export function hasHapStructure(bytes: ArrayBuffer): boolean {
+  const view = new DataView(bytes)
+  const end = bytes.byteLength - 22
+  if (end < 30 || view.getUint32(0, true) !== 0x04034b50 ||
+    view.getUint32(end, true) !== 0x06054b50) return false
+  let pos = view.getUint32(end + 16, true)
+  if (pos + view.getUint32(end + 12, true) !== end) return false
+  let moduleFound = false
+  let codeFound = false
+  while (pos + 46 <= end) {
+    if (view.getUint32(pos, true) !== 0x02014b50) return false
+    const length = view.getUint16(pos + 28, true)
+    const next = pos + 46 + length + view.getUint16(pos + 30, true) + view.getUint16(pos + 32, true)
+    if (next > end) return false
+    if (length <= 32) {
+      let name = ''
+      for (let n = 0; n < length; n++) name += String.fromCharCode(view.getUint8(pos + 46 + n))
+      if (name === 'module.json') moduleFound = true
+      if (name === 'ets/modules.abc') codeFound = true
+    }
+    pos = next
+  }
+  return pos === end && moduleFound && codeFound
+}
+
+const MAX_HAP_BYTES = 50 * 1024 * 1024
+
+export class DownloadProgress {
+  received: number
+  total: number
+  percent: number
+
+  constructor(received: number = 0, total: number = 0, verified: boolean = false) {
+    this.received = received
+    this.total = verified ? received : total
+    // Reserve 100% for a complete, structurally valid HAP.
+    this.percent = verified ? 100 : total > 0 ? Math.min(99, Math.floor(received * 100 / total)) : 0
+  }
+
+  sizeLabel(): string {
+    const bytesPerMB = 1024 * 1024
+    const received = (this.received / bytesPerMB).toFixed(2)
+    return this.total > 0 ? received + ' / ' + (this.total / bytesPerMB).toFixed(2) + ' MB' :
+      '已下载 ' + received + ' MB'
+  }
+}
+
+export class UpdateDownload {
+  private abort?: () => void
+  private cancelled: boolean = false
+
+  cancel(): void {
+    this.cancelled = true
+    this.abort?.()
+  }
+
+  async fetch(update: HarmonyUpdateInfo, progress: (value: DownloadProgress) => void): Promise<ArrayBuffer> {
+    if (!isHarmonyPackageUrl(update.packageUrl, update.versionName) || this.cancelled) {
+      throw new Error('无效的更新地址')
+    }
+    const client = http.createHttp()
+    const chunks: Uint8Array[] = []
+    let received = 0
+    let total = 0
+    let lastReport = 0
+    let reportedTotal = 0
+    const report = (): void => {
+      const now = Date.now()
+      if (now - lastReport < 100 && total === reportedTotal) return
+      lastReport = now
+      reportedTotal = total
+      progress(new DownloadProgress(received, total))
+    }
+    try {
+      await new Promise<void>((resolve, reject) => {
+        let ended = false
+        let accepted = false
+        this.abort = () => reject(new Error('下载已取消'))
+        client.on('headersReceive', (headers: Object) => {
+          const fields = headers as Record<string, Object>
+          const key = Object.keys(fields).find((name: string) => name.toLowerCase() === 'content-length')
+          const length = key ? Number(fields[key]) : 0
+          total = Number.isSafeInteger(length) && length > 0 ? length : 0
+        })
+        client.on('dataReceiveProgress', (info: http.DataReceiveProgressInfo) => {
+          if (!this.abort || this.cancelled || !info || info.totalSize <= 0 || info.receiveSize <= 0) return
+          total = info.totalSize
+          report()
+        })
+        client.on('dataReceive', (chunk: ArrayBuffer) => {
+          if (!this.abort || this.cancelled || !chunk.byteLength) return
+          if (received + chunk.byteLength > MAX_HAP_BYTES) {
+            reject(new Error('安装包过大'))
+            return
+          }
+          chunks.push(new Uint8Array(chunk))
+          received += chunk.byteLength
+          report()
+        })
+        // The status promise and final stream event can arrive in either order.
+        client.on('dataEnd', () => {
+          ended = true
+          if (accepted) resolve()
+        })
+        client.requestInStream(update.packageUrl, {
+          method: http.RequestMethod.GET, usingCache: false, maxRedirects: 5,
+          header: { 'Accept-Encoding': 'identity' }, connectTimeout: 15000, readTimeout: 120000
+        }).then((code: number) => {
+          if (code !== 200) {
+            reject(new Error('下载请求失败'))
+            return
+          }
+          accepted = true
+          if (ended) resolve()
+        }).catch((error: Error) => reject(error))
+      })
+      if (this.cancelled || !received || (total > 0 && total !== received)) throw new Error('安装包不完整')
+      const data = new ArrayBuffer(received)
+      const bytes = new Uint8Array(data)
+      let offset = 0
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      if (!hasHapStructure(data)) throw new Error('没有取得完整的安装包')
+      progress(new DownloadProgress(received, received, true))
+      return data
+    } finally {
+      this.abort = undefined
+      client.destroy()
+    }
+  }
+
+  // A null result means the picker was cancelled. Keep only the display name, never the full URI.
+  async save(context: common.Context, version: string, data: ArrayBuffer): Promise<string | null> {
+    const options = new picker.DocumentSaveOptions()
+    options.newFileNames = [harmonyPackageName(version)]
+    const uris = await new picker.DocumentViewPicker(context).save(options)
+    if (this.cancelled || !uris?.length) return null
+    const file = await fs.open(uris[0], fs.OpenMode.WRITE_ONLY | fs.OpenMode.CREATE | fs.OpenMode.TRUNC)
+    try {
+      let offset = 0
+      while (offset < data.byteLength) {
+        const written = await fs.write(file.fd, offset ? data.slice(offset) : data)
+        if (written <= 0) throw new Error('未写完安装包')
+        offset += written
+      }
+      await fs.fsync(file.fd)
+      try {
+        return file.name
+      } catch (error) {
+        // Some document providers do not expose a name for the saved file.
+        return ''
+      }
+    } finally {
+      await fs.close(file)
+    }
+  }
+}

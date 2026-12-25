@@ -1,3 +1,4 @@
+import { scheduleSettlement } from './SettlementJob'
 import preferences from '@ohos.data.preferences'
 import type common from '@ohos.app.ability.common'
 import { ArkTSUtils } from '@kit.ArkTS'
@@ -9,6 +10,7 @@ import {
 } from './HotWaterModels'
 import { ConfigFlowBridge } from './ConfigFlowBridge'
 
+export const DEVICE_WORKFLOW_LOCK = ArkTSUtils.locks.AsyncLock.request('cn.qzxy.hotwater.device-workflow')
 const STORE_STATE_LOCK = ArkTSUtils.locks.AsyncLock.request('cn.qzxy.hotwater.store-state')
 
 export class HotWaterStore {
@@ -31,15 +33,30 @@ export class HotWaterStore {
     // Advance before waiting for the store lock so an in-flight initialization cannot
     // write its pre-clear snapshot after this operation completes.
     const clearGeneration = expectedGeneration ?? ConfigFlowBridge.beginDataClear()
-    await STORE_STATE_LOCK.lockAsync(async () => {
+    await DEVICE_WORKFLOW_LOCK.lockAsync(async () => STORE_STATE_LOCK.lockAsync(async () => {
       if (!ConfigFlowBridge.isDataClearGenerationCurrent(clearGeneration)) {
         return
       }
       const store = await this.getStore()
       await store.clear()
       await store.flush()
-    })
+      scheduleSettlement(false)
+    }))
     return clearGeneration
+  }
+
+  async option(key: string, fallback: string = ''): Promise<string> {
+    return String(await (await this.getStore()).get('option_' + key, fallback))
+  }
+
+  async setOption(key: string, value: string, current: () => boolean): Promise<void> {
+    const generation = ConfigFlowBridge.getDataClearGeneration()
+    await STORE_STATE_LOCK.lockAsync(async () => {
+      const store = await this.getStore()
+      if (!ConfigFlowBridge.isDataClearGenerationCurrent(generation) || !current()) return
+      await store.put('option_' + key, value)
+      await store.flush()
+    })
   }
 
   async loadConfig(): Promise<HotWaterConfig> {
@@ -59,13 +76,18 @@ export class HotWaterStore {
 
   async saveConfig(config: HotWaterConfig, shouldPersist?: () => boolean): Promise<boolean> {
     const dataClearGeneration = ConfigFlowBridge.getDataClearGeneration()
-    return await STORE_STATE_LOCK.lockAsync(async () => {
+    return await DEVICE_WORKFLOW_LOCK.lockAsync(async () => STORE_STATE_LOCK.lockAsync(async () => {
       if (!ConfigFlowBridge.isDataClearGenerationCurrent(dataClearGeneration) ||
         (shouldPersist && !shouldPersist())) {
         return false
       }
       const store = await this.getStore()
       const identityChanged = await this.hasConfigIdentityChanged(store, config)
+      if (identityChanged && String(await store.get('snCode', '')) !== config.snCode &&
+        String(await store.get('telephone', '')) === config.telephone &&
+        String(await store.get('snCode', '')) && await this.hasUnfinishedWater(false)) {
+        throw new Error('请先关水并确认关水结果，再切换设备')
+      }
       await store.put('projectId', config.projectId)
       await store.put('userId', config.userId)
       await store.put('accountId', config.accountId)
@@ -83,12 +105,12 @@ export class HotWaterStore {
       }
       await store.flush()
       return true
-    })
+    }))
   }
 
   async invalidateLoginCredential(): Promise<void> {
     const dataClearGeneration = ConfigFlowBridge.getDataClearGeneration()
-    await STORE_STATE_LOCK.lockAsync(async () => {
+    await DEVICE_WORKFLOW_LOCK.lockAsync(async () => STORE_STATE_LOCK.lockAsync(async () => {
       if (!ConfigFlowBridge.isDataClearGenerationCurrent(dataClearGeneration)) {
         return
       }
@@ -96,7 +118,8 @@ export class HotWaterStore {
       await store.put('loginCode', '')
       await store.put('credentialExpired', true)
       await store.flush()
-    })
+      scheduleSettlement(false)
+    }))
   }
 
   async isLoginCredentialExpired(): Promise<boolean> {
@@ -125,7 +148,7 @@ export class HotWaterStore {
     // initialization cannot persist its pre-login snapshot afterwards.
     const configMutationGeneration = ConfigFlowBridge.markConfigMutationStarted()
     const dataClearGeneration = expectedGeneration ?? ConfigFlowBridge.getDataClearGeneration()
-    return await STORE_STATE_LOCK.lockAsync(async () => {
+    return await DEVICE_WORKFLOW_LOCK.lockAsync(async () => STORE_STATE_LOCK.lockAsync(async () => {
       if (!ConfigFlowBridge.isDataClearGenerationCurrent(dataClearGeneration) ||
         configMutationGeneration !== ConfigFlowBridge.getConfigMutationGeneration()) {
         return false
@@ -149,6 +172,56 @@ export class HotWaterStore {
       }
       await store.flush()
       return true
+    }))
+  }
+
+  async hasUnfinishedWater(includePending: boolean): Promise<boolean> {
+    if (await this.loadOrderNo() || await this.loadUsageSession()) return true
+    return (await this.loadPendingSettlements()).some((p: PendingSettlement) => includePending || !p.closeConfirmed)
+  }
+
+  async logout(): Promise<boolean> {
+    const generation = ConfigFlowBridge.getDataClearGeneration()
+    return DEVICE_WORKFLOW_LOCK.lockAsync(async () => STORE_STATE_LOCK.lockAsync(async () => {
+      if (!ConfigFlowBridge.isDataClearGenerationCurrent(generation) || await this.hasUnfinishedWater(true)) {
+        return false
+      }
+      const store = await this.getStore()
+      ConfigFlowBridge.markConfigMutationStarted()
+      await this.clearAccountRuntimeStateUnlocked(store)
+      for (const key of ['projectId', 'userId', 'accountId', 'telephone', 'loginCode', 'snCode',
+        'macAddress', 'phoneSystem', 'version', 'credentialExpired', 'consumptionRecords', 'option_mode']) {
+        await store.delete(key)
+      }
+      await store.flush()
+      return true
+    }))
+  }
+
+  async changeAccount(config: HotWaterConfig, phone: string, submit: () => Promise<void>): Promise<void> {
+    const generation = ConfigFlowBridge.getDataClearGeneration()
+    await DEVICE_WORKFLOW_LOCK.lockAsync(async () => {
+      const saved = await this.loadConfig()
+      if (!HotWaterConfig.hasSameRuntimeIdentity(saved, config) || saved.loginCode !== config.loginCode ||
+        await this.hasUnfinishedWater(true)) {
+        throw new Error('请核对账号，结束用水并等待账单同步')
+      }
+      await submit()
+      if (!ConfigFlowBridge.isDataClearGenerationCurrent(generation)) return
+      ConfigFlowBridge.markConfigMutationStarted()
+      await STORE_STATE_LOCK.lockAsync(async () => {
+        const store = await this.getStore()
+        if (phone) {
+          await store.put('telephone', phone)
+          await store.put('snCode', '')
+          await store.put('macAddress', '')
+          await this.clearAccountRuntimeStateUnlocked(store)
+        }
+        await store.put('loginCode', '')
+        await store.put('credentialExpired', true)
+        await store.flush()
+      })
+      ConfigFlowBridge.markLoginConfigChanged()
     })
   }
 
@@ -268,6 +341,7 @@ export class HotWaterStore {
     await store.delete('usageStartBalanceIsBeforePreauthorization')
     await store.delete('usageSessionProvisionalOpening')
     await store.delete('pendingSettlements')
+    scheduleSettlement(false)
   }
 
   async confirmUsageSession(): Promise<void> {
@@ -596,6 +670,7 @@ export class HotWaterStore {
     } else {
       await store.put('pendingSettlements', JSON.stringify(updatedPendingSettlements))
     }
+    scheduleSettlement(updatedPendingSettlements.length > 0)
     await store.put('orderNo', '')
     await store.put('orderClearedAt', Date.now())
     await store.delete('usageStartedAtMillis')
@@ -672,6 +747,7 @@ export class HotWaterStore {
     } else {
       await store.put('pendingSettlements', JSON.stringify(limitedPendingSettlements))
     }
+    scheduleSettlement(limitedPendingSettlements.length > 0)
     await store.flush()
     return persistedRecord
   }
@@ -706,6 +782,7 @@ export class HotWaterStore {
     } else {
       await store.put('pendingSettlements', JSON.stringify(limitedPendingSettlements))
     }
+    scheduleSettlement(limitedPendingSettlements.length > 0)
     await store.flush()
   }
 

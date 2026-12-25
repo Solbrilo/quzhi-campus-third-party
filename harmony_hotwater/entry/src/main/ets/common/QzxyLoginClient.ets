@@ -1,3 +1,4 @@
+import { RecentDiagnostics } from './RecentDiagnostics'
 import http from '@ohos.net.http'
 import { buffer } from '@kit.ArkTS'
 import { cryptoFramework } from '@kit.CryptoArchitectureKit'
@@ -75,6 +76,39 @@ export class QzxyLoginClient {
     return QzxyLoginClient.parseResponse(response.statusCode, response.body)
   }
 
+  static md5Hex(input: string): string {
+    const md = cryptoFramework.createMd('MD5')
+    const bytes = buffer.from(input, 'utf-8')
+    md.updateSync({ data: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length) })
+    return buffer.from(md.digestSync().data).toString('hex')
+  }
+
+  static smsSecret(phone: string): string {
+    if (!/^1[3-9][0-9]{9}$/.test(phone)) {
+      throw new Error('请输入有效的 11 位手机号')
+    }
+    return QzxyLoginClient.md5Hex(phone.slice(0, 3) + phone.slice(-4) + 'klcx')
+  }
+
+  async sendCode(phone: string): Promise<void> {
+    const secret = QzxyLoginClient.smsSecret(phone)
+    const response = await this.request('', '/user/verification/code/get?telephone=' + phone +
+      '&secret=' + secret + '&typeId=3&platform=1')
+    const payload = QzxyLoginClient.parseObject(response.body, '验证码发送失败')
+    if (response.statusCode !== 200 || payload['success'] !== true || Number(payload['errorCode'] ?? 0) !== 0) {
+      throw new Error('验证码发送失败，请稍后再试')
+    }
+  }
+
+  async loginSms(phone: string, code: string): Promise<QzxyLoginResult> {
+    if (!/^1[3-9][0-9]{9}$/.test(phone) || !/^[0-9]{6}$/.test(code)) {
+      throw new Error('请填写正确的手机号和 6 位验证码')
+    }
+    const response = await this.request('telephone=' + phone + '&smsCode=' + code +
+      '&type=5&phoneSystem=harmonyos&version=6.5.24', '/user/registerAndLogin')
+    return QzxyLoginClient.parseResponse(response.statusCode, response.body, phone)
+  }
+
   static encodePassword(password: string): string {
     // Charles capture 3.chls shows the official client sends the uppercase MD5 tail.
     const md = cryptoFramework.createMd('MD5')
@@ -125,7 +159,7 @@ export class QzxyLoginClient {
       '&type=0'
   }
 
-  static parseResponse(statusCode: number, responseBody: string): QzxyLoginResult {
+  static parseResponse(statusCode: number, responseBody: string, requested: string = ''): QzxyLoginResult {
     const responseError = statusCode < 200 || statusCode >= 300
       ? `趣智校园登录请求失败 (HTTP ${statusCode})。`
       : '趣智校园返回了无效的登录响应。'
@@ -148,7 +182,7 @@ export class QzxyLoginClient {
     result.auth.userId = QzxyLoginClient.readPositiveNumber(data, 'userId')
     result.auth.accountId = QzxyLoginClient.readPositiveNumber(userAccount, 'accountId')
     result.auth.loginCode = QzxyLoginClient.readText(data, 'loginCode')
-    result.auth.telephone = QzxyLoginClient.readText(data, 'telephone')
+    result.auth.telephone = QzxyLoginClient.readText(data, 'telephone') || requested
     result.phoneSystem = QzxyLoginClient.readText(data, 'phoneSystem')
     result.version = QzxyLoginClient.readText(data, 'version')
     if (result.auth.projectId <= 0 || result.auth.userId <= 0 || result.auth.accountId <= 0 ||
@@ -158,7 +192,7 @@ export class QzxyLoginClient {
     return result
   }
 
-  private async request(body: string): Promise<LoginHttpResponse> {
+  private async request(body: string, endpoint: string = '/user/login'): Promise<LoginHttpResponse> {
     const client = http.createHttp()
     try {
       const headers: LoginHeaders = {
@@ -167,14 +201,16 @@ export class QzxyLoginClient {
         'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
         'User-Agent': 'libcurl-agent/1.0'
       }
-      const response = await client.request(`${BASE_URL}/user/login`, {
-        method: http.RequestMethod.POST,
-        extraData: body,
+      const response = await RecentDiagnostics.trackHttp(client.request(BASE_URL + endpoint, {
+        method: body ? http.RequestMethod.POST : http.RequestMethod.GET,
+        extraData: body || undefined,
+        usingCache: false,
+        maxRedirects: 0,
         expectDataType: http.HttpDataType.STRING,
         connectTimeout: CONNECT_TIMEOUT_MS,
         readTimeout: READ_TIMEOUT_MS,
         header: headers
-      })
+      }))
       const result = new LoginHttpResponse()
       result.statusCode = response.responseCode
       result.body = String(response.result)

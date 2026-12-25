@@ -12,6 +12,12 @@ export class OnboardingStore {
     this.context = context
   }
 
+  async isUpgrade(installTime: number): Promise<boolean> {
+    const store = await preferences.getPreferences(this.context, OnboardingStore.STORE_NAME)
+    const saved = Number(await store.get(OnboardingStore.INSTALL_TIME_KEY, -1))
+    return saved > 0 && saved === installTime
+  }
+
   async shouldShow(versionCode: number, installTime: number): Promise<boolean> {
     const store = await preferences.getPreferences(this.context, OnboardingStore.STORE_NAME)
     const completedVersionCode: number = Number(

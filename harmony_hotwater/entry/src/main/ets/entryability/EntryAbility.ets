@@ -1,20 +1,26 @@
-import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { bundleManager } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { display, window } from '@kit.ArkUI';
 import { connection } from '@kit.NetworkKit';
+import { AnonymousActivity } from '../common/AnonymousActivity'
+import { ConfigFlowBridge } from '../common/ConfigFlowBridge'
 import { LaunchActionBridge } from '../common/LaunchActionBridge';
+import { Theme, publishTheme } from '../common/Theme'
+import { HotWaterStore } from '../common/HotWaterStore'
 import { OnboardingStore } from '../common/OnboardingStore';
 import {
   AppAppearance,
   AppAppearanceStore,
   AppearanceThemeMode,
-  publishAppearance
+  publishAppearance,
+  updateWindowAppearance
 } from '../common/AppAppearance';
 
 const DOMAIN = 0x0000;
 
 export default class EntryAbility extends UIAbility {
+  private foregroundGeneration: number = -1
   private mainWindow?: window.Window;
   private networkConnection?: connection.NetConnection;
   private networkMonitorActive: boolean = false;
@@ -32,6 +38,9 @@ export default class EntryAbility extends UIAbility {
   private networkAvailableCallback: (netHandle: connection.NetHandle) => void = (netHandle) => {
     if (this.networkMonitorActive && netHandle.netId !== 0) {
       this.publishNetworkAvailability(true, true);
+      if (ConfigFlowBridge.isDataClearGenerationCurrent(this.foregroundGeneration)) {
+        AnonymousActivity.recordOpen(this.context)
+      }
     }
   };
   private networkLostCallback: (netHandle: connection.NetHandle) => void = (netHandle) => {
@@ -52,6 +61,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    AnonymousActivity.cancel()
     this.stopNetworkMonitor();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
   }
@@ -74,7 +84,14 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageDestroy');
   }
 
+  onConfigurationUpdate(config: Configuration): void {
+    updateWindowAppearance(config.colorMode)
+  }
+
   onForeground(): void {
+    this.foregroundGeneration = ConfigFlowBridge.getDataClearGeneration()
+    AnonymousActivity.recordOpen(this.context)
+    updateWindowAppearance(this.context.config.colorMode)
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }
 
@@ -84,12 +101,22 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
+    this.foregroundGeneration = -1
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
   }
 
   private async initializeWindowStage(windowStage: window.WindowStage): Promise<void> {
     await this.setupImmersiveWindow(windowStage);
     await this.restoreAppearance();
+    updateWindowAppearance(this.context.config.colorMode);
+    let theme = new Theme()
+    try {
+      theme = await Theme.load(new HotWaterStore(this.context))
+    } catch (error) {
+      hilog.warn(DOMAIN, 'testTag', 'Unable to restore palette.')
+    }
+    AppStorage.setOrCreate('waterTheme', theme)
+    publishTheme(theme, AppStorage.get<boolean>('appearanceDark') ?? false)
     await this.loadInitialPage(windowStage);
   }
 
@@ -242,7 +269,10 @@ export default class EntryAbility extends UIAbility {
     try {
       const parameters = want.parameters;
       if (parameters && parameters['widgetAction']) {
-        LaunchActionBridge.setPendingAction(String(parameters['widgetAction']));
+        const action = String(parameters['widgetAction']);
+        if (['bath', 'code', 'bills', 'config'].includes(action)) {
+          LaunchActionBridge.setPendingAction(action);
+        }
       }
     } catch (error) {
       hilog.warn(DOMAIN, 'testTag', 'applyLaunchAction failed');

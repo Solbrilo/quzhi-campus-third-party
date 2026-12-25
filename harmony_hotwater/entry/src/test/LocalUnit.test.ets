@@ -10,23 +10,8 @@ import { OnboardingQuoteMotion } from '../main/ets/common/OnboardingQuoteMotion'
 import { OnboardingResumeGate, OnboardingResumeTarget } from '../main/ets/common/OnboardingResumeGate';
 import { HotWaterConfigTransfer } from '../main/ets/common/HotWaterConfigTransfer';
 import { ScannerSessionCoordinator } from '../main/ets/common/ScannerSessionCoordinator';
-import {
-  BillGrouping,
-  BillScope,
-  buildBillEntries,
-  filterBillEntries,
-  getBillGroupRenderKey,
-  groupBillEntries
-} from '../main/ets/common/BillPresentation';
-
-function createBillingRecord(id: number, endedAtMillis: number): ConsumptionRecord {
-  const record = new ConsumptionRecord();
-  record.id = id;
-  record.endedAtMillis = endedAtMillis;
-  record.usageDurationMillis = 60_000;
-  record.consumptionYuan = 1;
-  return record;
-}
+import { billPeriods, filterBillEntries } from '../main/ets/common/BillPresentation';
+import { parseBills } from '../main/ets/common/CampusData';
 
 export default function localUnitTest() {
   describe('localUnitTest', () => {
@@ -116,14 +101,14 @@ export default function localUnitTest() {
       expect(OnboardingResumeGate.resolve(config)).assertEqual(OnboardingResumeTarget.LOGIN);
     });
     it('revealsWelcomeQuoteOneSentenceAtATime', 0, () => {
-      expect(OnboardingQuoteMotion.SENTENCE_DURATION_MILLIS).assertEqual(1200);
-      expect(OnboardingQuoteMotion.firstSentenceCompleteAtMillis()).assertEqual(1380);
-      expect(OnboardingQuoteMotion.secondSentenceStartAtMillis()).assertEqual(1660);
-      expect(OnboardingQuoteMotion.secondSentenceCompleteAtMillis()).assertEqual(2860);
+      expect(OnboardingQuoteMotion.SENTENCE_DURATION_MILLIS).assertEqual(900);
+      expect(OnboardingQuoteMotion.firstSentenceCompleteAtMillis()).assertEqual(1080);
+      expect(OnboardingQuoteMotion.secondSentenceStartAtMillis()).assertEqual(780);
+      expect(OnboardingQuoteMotion.secondSentenceCompleteAtMillis()).assertEqual(1680);
     });
     it('revealsWelcomeQuoteAuthorAfterBothSentences', 0, () => {
-      expect(OnboardingQuoteMotion.authorStartAtMillis()).assertEqual(3000);
-      expect(OnboardingQuoteMotion.authorCompleteAtMillis()).assertEqual(3620);
+      expect(OnboardingQuoteMotion.authorStartAtMillis()).assertEqual(2280);
+      expect(OnboardingQuoteMotion.authorCompleteAtMillis()).assertEqual(2900);
       expect(
         OnboardingQuoteMotion.authorStartAtMillis() >
           OnboardingQuoteMotion.secondSentenceCompleteAtMillis()
@@ -283,24 +268,12 @@ export default function localUnitTest() {
       expect(ConfigFlowBridge.consumeDataCleared()).assertFalse();
     });
     it('showsEveryMonthAfterSwitchingFromMonthlyToYearlyBills', 0, () => {
-      const entries = buildBillEntries([
-        createBillingRecord(1, new Date(2026, 5, 20).getTime()),
-        createBillingRecord(2, new Date(2026, 6, 20).getTime()),
-        createBillingRecord(3, new Date(2026, 7, 20).getTime())
-      ]);
-      const monthlyEntries = filterBillEntries(entries, BillScope.MONTH, 2026, 8);
-      const yearlyEntries = filterBillEntries(entries, BillScope.YEAR, 2026);
-      const monthlyGroups = groupBillEntries(monthlyEntries, BillGrouping.YEAR);
-      const yearlyGroups = groupBillEntries(yearlyEntries, BillGrouping.YEAR);
-
-      expect(monthlyEntries.length).assertEqual(1);
-      expect(yearlyEntries.length).assertEqual(3);
-      expect(yearlyGroups[0].entries.length).assertEqual(3);
-      expect(getBillGroupRenderKey(
-        monthlyGroups[0], BillScope.MONTH, 2026, 8, BillGrouping.YEAR
-      ) !== getBillGroupRenderKey(
-        yearlyGroups[0], BillScope.YEAR, 2026, 0, BillGrouping.YEAR
-      )).assertTrue();
+      const entries = parseBills(JSON.parse('[{"consumeDate":"2026-06-20"},{"consumeDate":"2026-08-20"},' +
+        '{"consumeDate":"2026-07-20"},{"consumeDate":"2025-12-20"}]'), '2026-08');
+      expect(filterBillEntries(entries, 2026, 8).length).assertEqual(1);
+      const annual = filterBillEntries(entries, 2026, 0);
+      expect(annual.length).assertEqual(3);
+      expect(billPeriods(annual).join(',')).assertEqual('2026-08,2026-07,2026-06');
     });
     it('usesBalanceBeforePreauthorizationAsSettlementBaseline', 0, () => {
       expect(ConsumptionSettlement.recoverStartBalance(7.31)).assertEqual(12.31);

@@ -1,4 +1,5 @@
 import http from '@ohos.net.http'
+import { buffer } from '@kit.ArkTS'
 
 export class FeedbackCategory {
   static readonly BUG: string = 'bug'
@@ -22,6 +23,7 @@ export class FeedbackSubmitResult {
 }
 
 class FeedbackPayload {
+  diagnostics?: string
   schemaVersion: number = 1
   platform: string = 'harmonyos'
   appVersion: string = ''
@@ -41,7 +43,7 @@ export class FeedbackClient {
   }
 
   async submit(appVersion: string, category: string, email: string,
-    message: string): Promise<FeedbackSubmitResult> {
+    message: string, diagnostics?: string): Promise<FeedbackSubmitResult> {
     const normalizedEmail = email.trim()
     const normalizedMessage = message.trim()
     const emailValidationMessage = FeedbackClient.emailValidationError(normalizedEmail)
@@ -59,11 +61,13 @@ export class FeedbackClient {
       return rejected
     }
 
-    const payload = new FeedbackPayload()
-    payload.appVersion = appVersion
-    payload.category = category
-    payload.email = normalizedEmail
-    payload.message = normalizedMessage
+    const body = FeedbackClient.buildPayload(appVersion, category, normalizedEmail, normalizedMessage, diagnostics)
+    if (buffer.from(body, 'utf-8').length > 8192) {
+      const rejected = new FeedbackSubmitResult()
+      rejected.state = FeedbackSubmitState.REJECTED
+      rejected.message = '反馈总大小超过 8 KB，请缩短正文后重试。'
+      return rejected
+    }
 
     const client = http.createHttp()
     this.cancelActiveRequest()
@@ -78,12 +82,12 @@ export class FeedbackClient {
           Accept: 'application/json',
           'Content-Type': 'application/json; charset=utf-8'
         },
-        extraData: JSON.stringify(payload)
+        extraData: body
       })
       return FeedbackClient.mapResponse(
         response.responseCode,
         String(response.result),
-        FeedbackClient.readRetryAfter(response.header)
+        response.responseCode === 429 ? FeedbackClient.readRetryAfter(response.header) : ''
       )
     } catch (error) {
       const failed = new FeedbackSubmitResult()
@@ -139,13 +143,14 @@ export class FeedbackClient {
     return ''
   }
 
-  static buildPayloadForTest(appVersion: string, category: string, email: string,
-    message: string): string {
+  static buildPayload(appVersion: string, category: string, email: string,
+    message: string, diagnostics?: string): string {
     const payload = new FeedbackPayload()
     payload.appVersion = appVersion
     payload.category = category
     payload.email = email.trim()
     payload.message = message
+    if (diagnostics) payload.diagnostics = diagnostics
     return JSON.stringify(payload)
   }
 
@@ -155,8 +160,9 @@ export class FeedbackClient {
     if (statusCode === 201) {
       try {
         const response = JSON.parse(responseBody) as Record<string, Object>
-        const feedbackId = String(response['feedbackId'] ?? '').trim()
-        if (feedbackId.length > 0) {
+        const id = response['feedbackId']
+        const feedbackId = typeof id === 'string' ? id.trim() : ''
+        if (response['ok'] !== false && feedbackId.length > 0) {
           result.state = FeedbackSubmitState.SUCCESS
           result.feedbackId = feedbackId
           result.message = '提交成功。'
@@ -172,6 +178,18 @@ export class FeedbackClient {
       result.retryAfterSeconds = FeedbackClient.parseRetryAfter(retryAfter, nowMillis)
       result.message = '提交过于频繁。'
       return result
+    }
+    if (statusCode === 422) {
+      try {
+        const body = JSON.parse(responseBody) as Record<string, Object>
+        const reason = body['error'] as Record<string, Object>
+        if (reason?.['code'] === 'invalid_diagnostics') {
+          result.message = '诊断日志格式不受支持，请更新应用或关闭附带日志后重试。'
+          return result
+        }
+      } catch (error) {
+        // Keep the local validation message. Never render an arbitrary server response.
+      }
     }
     switch (statusCode) {
       case 400:

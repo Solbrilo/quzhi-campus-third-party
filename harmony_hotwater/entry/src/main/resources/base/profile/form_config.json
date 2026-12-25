@@ -11,13 +11,16 @@
         "autoDesignWidth": true
       },
       "colorMode": "auto",
-      "isDynamic": false,
+      "isDynamic": true,
+      "transparencyEnabled": true,
       "isDefault": true,
       "updateEnabled": false,
       "defaultDimension": "2*2",
       "supportDimensions": [
+        "1*2",
         "2*2",
-        "2*4"
+        "2*4",
+        "4*4"
       ]
     }
   ]

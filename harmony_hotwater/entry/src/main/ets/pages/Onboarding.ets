@@ -1,3 +1,6 @@
+import { PaletteColors } from '../common/Theme'
+import { Devices } from '../components/Devices'
+import { Highlights } from '../components/Highlights'
 import { bundleManager, common } from '@kit.AbilityKit'
 import { accessibility } from '@kit.AccessibilityKit'
 import { BusinessError } from '@kit.BasicServicesKit'
@@ -10,10 +13,7 @@ import { OnboardingQuoteMotion } from '../common/OnboardingQuoteMotion'
 import { OnboardingResumeGate, OnboardingResumeTarget } from '../common/OnboardingResumeGate'
 import { OnboardingStore } from '../common/OnboardingStore'
 import { QrCodeParser } from '../common/QrCodeParser'
-import { QzxyLoginClient, QZXY_LOGIN_CLIENT_VERSION } from '../common/QzxyLoginClient'
-import { RuntimeDeviceInfoResolver } from '../common/RuntimeDeviceInfoResolver'
-
-Environment.envProp('colorMode', ColorMode.LIGHT)
+import { LoginForm } from '../components/LoginForm'
 
 enum OnboardingStage {
   QUOTE = 0,
@@ -30,9 +30,9 @@ class BuildIdentity {
 @Entry
 @Component
 struct Onboarding {
+  @StorageProp('waterColors') colors: PaletteColors = new PaletteColors()
   private store?: HotWaterStore
   private onboardingStore?: OnboardingStore
-  private loginClient: QzxyLoginClient = new QzxyLoginClient()
   private currentVersionCode: number = 0
   private currentInstallTime: number = 0
   private resumeTarget: OnboardingResumeTarget = OnboardingResumeTarget.LOGIN
@@ -45,21 +45,22 @@ struct Onboarding {
   private animationReduceCallback: (enabled: boolean) => void = (enabled: boolean): void => {
     this.handleAnimationReduceStateChange(enabled)
   }
-  private quoteOneText: string = '删繁就简三秋树'
-  private quoteTwoText: string = '领异标新二月花'
+  private quoteOneText: string = '沐芳莫弹冠，'
+  private quoteTwoText: string = '浴兰莫振衣。'
 
   @StorageProp('statusBarHeight') statusBarHeight: number = 0
   @StorageProp('bottomSafeHeight') bottomSafeHeight: number = 0
-  @StorageProp('colorMode') colorMode: ColorMode = ColorMode.LIGHT
+  @StorageProp('appearanceDark') @Watch('setupImmersiveWindow') dark: boolean = false
   @State stage: number = OnboardingStage.QUOTE
   @State pageVisible: boolean = true
-  @State telephone: string = ''
-  @State password: string = ''
   @State busy: boolean = false
   @State binding: boolean = false
   @State finishing: boolean = false
+  @State scanVisible: boolean = false
+  @State upgrade: boolean = false
+  @State highlights: boolean = false
+  @State version: string = ''
   @State initialStateLoaded: boolean = false
-  @State loginStatus: string = ''
   @State finishStatus: string = ''
   @State manualSnCode: string = ''
   @State manualSnCodeError: string = ''
@@ -91,7 +92,6 @@ struct Onboarding {
     this.initialStateLoadGeneration++
     this.flowGeneration++
     this.resumeQuoteOnShow = false
-    this.password = ''
     this.busy = false
     this.binding = false
     this.finishing = false
@@ -117,7 +117,6 @@ struct Onboarding {
     this.busy = false
     this.binding = false
     this.finishing = false
-    this.password = ''
     this.clearQuoteTimers()
   }
 
@@ -130,6 +129,10 @@ struct Onboarding {
       return true
     }
     if (this.stage === OnboardingStage.SCANNER) {
+      if (this.scanVisible) {
+        this.scanVisible = false
+        return true
+      }
       this.goToStage(OnboardingStage.LOGIN)
       return true
     }
@@ -144,11 +147,11 @@ struct Onboarding {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext
       const win = await window.getLastWindow(context)
-      const dark = this.colorMode === ColorMode.DARK
+      const dark = this.dark
       await win.setWindowSystemBarProperties({
         statusBarColor: '#00FFFFFF',
         statusBarContentColor: dark ? '#F2F7FF' : '#11213B',
-        navigationBarColor: dark ? '#08111F' : '#EAF2FF',
+        navigationBarColor: '#00FFFFFF',
         navigationBarContentColor: dark ? '#F2F7FF' : '#11213B'
       })
     } catch (error) {
@@ -164,6 +167,7 @@ struct Onboarding {
       }
       this.currentVersionCode = identity.versionCode
       this.currentInstallTime = identity.installTime
+      this.upgrade = await this.onboardingStore?.isUpgrade(identity.installTime) ?? false
     } catch (error) {
       if (loadGeneration !== this.initialStateLoadGeneration) {
         return
@@ -181,7 +185,6 @@ struct Onboarding {
         return
       }
       this.resumeTarget = OnboardingResumeGate.resolve(config)
-      this.telephone = config.telephone
     } catch (error) {
       if (loadGeneration === this.initialStateLoadGeneration) {
         this.resumeTarget = OnboardingResumeTarget.LOGIN
@@ -213,6 +216,7 @@ struct Onboarding {
     const bundleInfo = await bundleManager.getBundleInfoForSelf(
       bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT
     )
+    this.version = bundleInfo.versionName
     const identity = new BuildIdentity()
     const versionCode = Number(bundleInfo.versionCode)
     const installTime = Number(bundleInfo.installTime)
@@ -392,6 +396,7 @@ struct Onboarding {
     }, this.motionDuration(secondQuoteComplete)))
     this.quoteTimers.push(setTimeout(() => {
       this.revealQuoteAuthor(animationGeneration)
+      this.triggerQuoteHaptic(animationGeneration)
     }, this.motionDuration(OnboardingQuoteMotion.authorStartAtMillis())))
   }
 
@@ -416,10 +421,7 @@ struct Onboarding {
   }
 
   private goToStage(target: OnboardingStage): void {
-    if (this.stage === OnboardingStage.LOGIN && target !== OnboardingStage.LOGIN) {
-      this.password = ''
-      this.loginStatus = ''
-    }
+    this.scanVisible = false
     this.clearQuoteTimers()
     this.getUIContext().animateTo({
       duration: this.motionDuration(300),
@@ -436,52 +438,6 @@ struct Onboarding {
 
   private isFlowCurrent(generation: number, expectedStage: OnboardingStage): boolean {
     return this.pageVisible && generation === this.flowGeneration && this.stage === expectedStage
-  }
-
-  private async login(): Promise<void> {
-    if (!this.store || this.busy || !this.pageVisible || this.stage !== OnboardingStage.LOGIN) {
-      return
-    }
-    if (this.telephone.trim().length === 0 || this.password.length === 0) {
-      this.loginStatus = '请输入趣智校园手机号和密码'
-      return
-    }
-    this.busy = true
-    this.loginStatus = ''
-    const generation = this.flowGeneration
-    const dataClearGeneration = ConfigFlowBridge.getDataClearGeneration()
-    try {
-      const result = await this.loginClient.login(
-        this.telephone.trim(),
-        this.password,
-        'harmonyos',
-        QZXY_LOGIN_CLIENT_VERSION
-      )
-      if (!this.isFlowCurrent(generation, OnboardingStage.LOGIN)) {
-        return
-      }
-      const existing = await this.store.loadConfig()
-      if (!this.isFlowCurrent(generation, OnboardingStage.LOGIN)) {
-        return
-      }
-      const config = RuntimeDeviceInfoResolver.enrichConfig(result.mergeInto(existing))
-      const persisted = await this.store.applyQzxyLogin(config, dataClearGeneration)
-      if (!persisted || !ConfigFlowBridge.isDataClearGenerationCurrent(dataClearGeneration)) {
-        return
-      }
-      if (this.isFlowCurrent(generation, OnboardingStage.LOGIN)) {
-        this.goToStage(OnboardingStage.SCANNER)
-      }
-    } catch (error) {
-      if (this.isFlowCurrent(generation, OnboardingStage.LOGIN)) {
-        this.loginStatus = QzxyLoginClient.displayError(error) || '登录请求未完成，请稍后重试'
-      }
-    } finally {
-      if (this.pageVisible && generation === this.flowGeneration) {
-        this.password = ''
-        this.busy = false
-      }
-    }
   }
 
   private async bindSnCode(snCode: string): Promise<boolean> {
@@ -577,11 +533,11 @@ struct Onboarding {
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph($r('sys.symbol.chevron_backward'))
         .fontSize(23)
-        .fontColor([$r('app.color.text_primary')])
+        .fontColor([this.colors.primary])
     }
     .width(48)
     .height(48)
-    .backgroundColor($r('app.color.card_background'))
+    .backgroundColor(this.colors.card)
     .enabled(!this.busy && !this.binding && !this.finishing)
     .accessibilityText('返回')
     .onClick(onClick)
@@ -589,18 +545,19 @@ struct Onboarding {
 
   @Builder
   private VerticalText(text: string, fontSize: number): void {
-    Column({ space: 4 }) {
+    Column() {
       ForEach(text.split(''), (character: string, index: number) => {
-        Text(character)
-          .width(38)
-          .height(40)
+        Text(character === '，' ? '︐' : character === '。' ? '︒' : character)
+          .width(42)
+          .height(index === text.length - 1 ? 24 : 42)
           .textAlign(TextAlign.Center)
-          .fontSize(fontSize)
+          .fontSize(index === text.length - 1 ? 20 : fontSize)
+          .fontFamily('serif')
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
+          .fontColor(text === this.quoteOneText && index < 2 ? this.colors.accent : this.colors.primary)
       }, (character: string, index: number) => `${index}-${character}`)
     }
-    .width(38)
+    .width(42)
     .alignItems(HorizontalAlign.Center)
   }
 
@@ -609,19 +566,19 @@ struct Onboarding {
     Column({ space: 9 }) {
       Divider()
         .vertical(true)
-        .height(25)
+        .height(34)
         .strokeWidth(1)
-        .color($r('app.color.text_secondary'))
+        .color(this.colors.secondary)
 
       Column({ space: 2 }) {
-        ForEach('郑板桥'.split(''), (character: string) => {
+        ForEach('李白︽沐浴子︾'.split(''), (character: string) => {
           Text(character)
             .width(22)
             .height(22)
             .textAlign(TextAlign.Center)
             .fontSize(14)
             .fontWeight(FontWeight.Regular)
-            .fontColor($r('app.color.text_secondary'))
+            .fontColor(this.colors.secondary)
         }, (character: string, index: number) => `${index}-${character}`)
       }
       .alignItems(HorizontalAlign.Center)
@@ -635,46 +592,56 @@ struct Onboarding {
   @Builder
   private QuotePage(): void {
     Column() {
+      Text('沐芳').fontSize(13).letterSpacing(3).fontColor(this.colors.secondary).margin({ top: 14 })
       Stack({ alignContent: Alignment.Center }) {
-        Row({ space: 26 }) {
+        Row({ space: 12 }) {
           Column() {
             this.AuthorMark()
           }
-          .translate({ y: 74 })
+          .margin({ top: 46, right: 10 })
 
           Column() {
             Column() {
-              this.VerticalText(this.quoteTwoText, 28)
+              this.VerticalText(this.quoteTwoText, 30)
             }
             .opacity(this.quoteTwoOpacity)
             .translate({ y: this.quoteTwoTranslateY })
           }
-          .translate({ y: 20 })
+
 
           Column() {
             Column() {
-              this.VerticalText(this.quoteOneText, 28)
+              this.VerticalText(this.quoteOneText, 30)
             }
             .opacity(this.quoteOneOpacity)
             .translate({ y: this.quoteOneTranslateY })
           }
-          .translate({ y: -18 })
+
         }
-        .alignItems(VerticalAlign.Center)
-        .translate({ y: -8 })
+        .alignItems(VerticalAlign.Top)
       }
       .width('100%')
       .layoutWeight(1)
 
-      Button('快速开始')
-        .type(ButtonType.Capsule)
+      Button({ type: ButtonType.Capsule }) {
+        Row({ space: 10 }) {
+          SymbolGlyph($r('sys.symbol.chevron_backward')).fontSize(18).rotate({ angle: 180 })
+          Text(this.upgrade ? '看看新变化' : '快速开始').fontSize(16).fontWeight(FontWeight.Medium)
+        }
+      }
         .width('100%')
         .height(52)
-        .backgroundColor($r('app.color.accent_button_background'))
-        .fontColor($r('app.color.accent_button_text'))
+        .backgroundColor(this.colors.card)
         .margin({ top: 12 })
         .enabled(this.initialStateLoaded && !this.busy && !this.finishing)
-        .onClick(() => this.startOnboarding())
+        .onClick(() => {
+          if (this.upgrade) this.highlights = true
+          else this.startOnboarding()
+        })
+        .bindSheet($$this.highlights, this.Features(), {
+          title: { title: '这一版，更顺手' }, height: SheetSize.LARGE, showClose: true,
+          onDisappear: () => this.startOnboarding()
+        })
     }
     .width('100%')
     .height('100%')
@@ -685,168 +652,91 @@ struct Onboarding {
   }
 
   @Builder
-  private LoginPage(): void {
-    Column() {
-      Row({ space: 14 }) {
-        this.BackButton(() => this.goToStage(OnboardingStage.QUOTE))
-        Column({ space: 3 }) {
-          Text('登录趣智校园')
-            .fontSize(28)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-          Text('连接你的校园账号')
-            .fontSize(14)
-            .fontColor($r('app.color.text_secondary'))
-        }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      Scroll() {
-        Column({ space: 14 }) {
-          Column({ space: 6 }) {
-            Text('手机号')
-              .fontSize(12)
-              .fontColor($r('app.color.text_secondary'))
-            TextInput({ text: this.telephone, placeholder: '趣智校园手机号' })
-              .type(InputType.PhoneNumber)
-              .height(52)
-              .fontColor($r('app.color.text_primary'))
-              .placeholderColor($r('app.color.text_secondary'))
-              .backgroundColor($r('app.color.input_background'))
-              .borderRadius(16)
-              .padding({ left: 16, right: 16 })
-              .onChange((value: string) => this.telephone = value)
-          }
-          Column({ space: 6 }) {
-            Text('密码')
-              .fontSize(12)
-              .fontColor($r('app.color.text_secondary'))
-            TextInput({ text: this.password, placeholder: '趣智校园密码' })
-              .type(InputType.Password)
-              .showPasswordIcon(true)
-              .height(52)
-              .fontColor($r('app.color.text_primary'))
-              .placeholderColor($r('app.color.text_secondary'))
-              .backgroundColor($r('app.color.input_background'))
-              .borderRadius(16)
-              .padding({ left: 16, right: 16 })
-              .onChange((value: string) => this.password = value)
-          }
-
-          if (this.loginStatus.length > 0) {
-            Text(this.loginStatus)
-              .fontSize(13)
-              .fontColor($r('app.color.error_text'))
-              .width('100%')
-          }
-
-          Button(this.busy ? '正在登录' : '登录')
-            .type(ButtonType.Capsule)
-            .width('100%')
-            .height(52)
-            .backgroundColor($r('app.color.accent_button_background'))
-            .fontColor($r('app.color.accent_button_text'))
-            .enabled(!this.busy && this.telephone.trim().length > 0 && this.password.length > 0)
-            .onClick(() => this.login())
-        }
-        .width('100%')
-        .padding(20)
-        .borderRadius(24)
-        .backgroundColor($r('app.color.card_background'))
-        .backgroundBlurStyle(BlurStyle.COMPONENT_ULTRA_THICK)
-        .border({ width: 1, color: $r('app.color.card_border'), style: BorderStyle.Solid })
-        .margin({ top: 28, bottom: 20 })
-      }
-      .layoutWeight(1)
-      .width('100%')
-      .scrollBar(BarState.Off)
-
-      Button('跳过登录')
-        .type(ButtonType.Capsule)
-        .height(48)
-        .backgroundColor($r('app.color.input_background'))
-        .fontColor($r('app.color.text_secondary'))
-        .enabled(!this.busy && !this.finishing)
-        .onClick(() => this.goToStage(OnboardingStage.SCANNER))
-    }
-    .width('100%')
-    .height('100%')
-    .transition(TransitionEffect.OPACITY.animation({
-      duration: this.motionDuration(300),
-      curve: Curve.EaseOut
-    }))
+  private Features() {
+    Highlights({ version: this.version, motion: !this.animationReduceEnabled, close: () => this.highlights = false })
   }
 
   @Builder
   private ScannerPage(): void {
     Column() {
       Row({ space: 14 }) {
-        this.BackButton(() => this.goToStage(OnboardingStage.LOGIN))
+        this.BackButton(() => {
+          if (this.scanVisible) this.scanVisible = false
+          else this.goToStage(OnboardingStage.LOGIN)
+        })
         Text('绑定你的热水器')
-          .fontSize(24)
+          .fontSize(26)
           .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
+          .fontColor(this.colors.primary)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      Blank()
-      if (this.pageVisible) {
-        DeviceScanner({
-          onScanned: (snCode: string) => this.bindSnCode(snCode)
-        })
-      }
+      if (!this.scanVisible) {
+        Text('蓝牙用于查找附近设备，绑定和开关热水需要联网。使用码用户可跳过绑定。')
+          .fontSize(14).fontColor(this.colors.secondary).margin({ top: 16, bottom: 16 })
+        Devices({ onboarding: true, scan: () => this.scanVisible = true,
+          select: (code: string) => this.bindSnCode(code) }).layoutWeight(1).enabled(!this.binding)
+        Button('扫码配对').width('100%').height(52).buttonStyle(ButtonStyleMode.NORMAL).fontColor(this.colors.accent)
+          .enabled(!this.binding).onClick(() => this.scanVisible = true)
+      } else {
+        Blank()
+        if (this.pageVisible) {
+          DeviceScanner({
+            onScanned: (snCode: string) => this.bindSnCode(snCode)
+          })
+        }
 
-      Column({ space: 6 }) {
-        Row({ space: 10 }) {
-          TextInput({ text: this.manualSnCode, placeholder: '手动输入 12 位 snCode' })
-            .layoutWeight(1)
+        Column({ space: 6 }) {
+          Row({ space: 10 }) {
+            TextInput({ text: this.manualSnCode, placeholder: '手动输入 12 位 snCode' })
+              .layoutWeight(1)
+              .height(48)
+              .maxLength(32)
+              .type(InputType.Normal)
+              .fontSize(15)
+              .fontColor(this.colors.primary)
+              .placeholderColor(this.colors.secondary)
+              .backgroundColor(this.colors.input)
+              .borderRadius(16)
+              .enabled(!this.binding && !this.finishing)
+              .onChange((value: string) => {
+                this.manualSnCode = value
+                this.manualSnCodeError = ''
+              })
+
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.checkmark'))
+                .fontSize(22)
+                .fontColor([this.colors.primary])
+            }
+            .width(48)
             .height(48)
-            .maxLength(32)
-            .type(InputType.Normal)
-            .fontSize(15)
-            .fontColor($r('app.color.text_primary'))
-            .placeholderColor($r('app.color.text_secondary'))
-            .backgroundColor($r('app.color.input_background'))
-            .borderRadius(16)
-            .enabled(!this.binding && !this.finishing)
-            .onChange((value: string) => {
-              this.manualSnCode = value
-              this.manualSnCodeError = ''
-            })
-
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.checkmark'))
-              .fontSize(22)
-              .fontColor([$r('app.color.text_primary')])
+            .backgroundColor(this.colors.soft)
+            .enabled(!this.binding && !this.finishing && this.manualSnCode.trim().length > 0)
+            .accessibilityText('确认设备码')
+            .onClick(() => this.submitManualSnCode())
           }
-          .width(48)
-          .height(48)
-          .backgroundColor($r('app.color.button_soft_background'))
-          .enabled(!this.binding && !this.finishing && this.manualSnCode.trim().length > 0)
-          .accessibilityText('确认设备码')
-          .onClick(() => this.submitManualSnCode())
+          .width('100%')
+
+          if (this.manualSnCodeError.length > 0) {
+            Text(this.manualSnCodeError)
+              .fontSize(12)
+              .fontColor(this.colors.error)
+              .width('100%')
+          }
         }
         .width('100%')
+        .constraintSize({ maxWidth: 300 })
+        .margin({ top: 10 })
 
-        if (this.manualSnCodeError.length > 0) {
-          Text(this.manualSnCodeError)
-            .fontSize(12)
-            .fontColor($r('app.color.error_text'))
-            .width('100%')
-        }
+        Blank()
       }
-      .width('100%')
-      .constraintSize({ maxWidth: 300 })
-      .margin({ top: 10 })
-
-      Blank()
-      Button(this.finishing ? '正在进入' : '跳过绑定')
+      Button(this.finishing ? '正在进入' : '跳过绑定，进入首页').width('100%').margin({ top: 8 })
         .type(ButtonType.Capsule)
         .height(48)
-        .backgroundColor($r('app.color.input_background'))
-        .fontColor($r('app.color.text_secondary'))
+        .backgroundColor(this.colors.input)
+        .fontColor(this.colors.secondary)
         .enabled(!this.binding && !this.finishing)
         .onClick(() => this.finishOnboarding())
     }
@@ -864,30 +754,30 @@ struct Onboarding {
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.checkmark'))
           .fontSize(36)
-          .fontColor([$r('app.color.accent_text')])
+          .fontColor([this.colors.accent])
       }
       .width(72)
       .height(72)
       .enabled(false)
-      .backgroundColor($r('app.color.card_background'))
+      .backgroundColor(this.colors.card)
 
       Text('恭喜你，完成配置！')
         .fontSize(26)
         .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.text_primary'))
+        .fontColor(this.colors.primary)
 
       if (this.finishStatus.length > 0) {
         Text(this.finishStatus)
           .fontSize(13)
-          .fontColor($r('app.color.error_text'))
+          .fontColor(this.colors.error)
       }
 
       Button(this.finishing ? '正在进入' : '立即开始')
         .type(ButtonType.Capsule)
         .width('100%')
         .height(52)
-        .backgroundColor($r('app.color.accent_button_background'))
-        .fontColor($r('app.color.accent_button_text'))
+        .backgroundColor(this.colors.accent)
+        .fontColor(this.colors.onAccent)
         .enabled(!this.finishing)
         .margin({ top: 10 })
         .onClick(() => this.finishOnboarding())
@@ -903,26 +793,29 @@ struct Onboarding {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      if (this.stage === OnboardingStage.QUOTE) {
-        this.QuotePage()
-      } else if (this.stage === OnboardingStage.LOGIN) {
-        this.LoginPage()
-      } else if (this.stage === OnboardingStage.SCANNER) {
-        this.ScannerPage()
-      } else {
-        this.CompletePage()
+    WithTheme({ theme: this.colors.nativeTheme() }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.stage === OnboardingStage.QUOTE) {
+          this.QuotePage()
+        } else if (this.stage === OnboardingStage.LOGIN) {
+          LoginForm({ busy: $busy, active: this.pageVisible, onboarding: true,
+            back: () => this.goToStage(OnboardingStage.QUOTE), next: () => this.goToStage(OnboardingStage.SCANNER) })
+        } else if (this.stage === OnboardingStage.SCANNER) {
+          this.ScannerPage()
+        } else {
+          this.CompletePage()
+        }
       }
+      .width('100%')
+      .height('100%')
+      .padding({
+        left: 20,
+        right: 20,
+        top: 18 + this.statusBarHeight,
+        bottom: 18 + this.bottomSafeHeight
+      })
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      .backgroundColor(this.colors.background)
     }
-    .width('100%')
-    .height('100%')
-    .padding({
-      left: 20,
-      right: 20,
-      top: 18 + this.statusBarHeight,
-      bottom: 18 + this.bottomSafeHeight
-    })
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-    .backgroundColor($r('app.color.app_background'))
   }
 }

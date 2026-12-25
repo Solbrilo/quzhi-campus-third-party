@@ -1,8 +1,12 @@
 {
   "string": [
+    { "name": "shortcut_bath", "value": "浴室余位" },
+    { "name": "shortcut_code", "value": "使用码" },
+    { "name": "shortcut_bills", "value": "账单" },
+    { "name": "nearby_reason", "value": "用于搜索附近的校园热水器，方便核对与绑定" },
     {
       "name": "app_name",
-      "value": "趣智校园热水"
+      "value": "沐芳"
     },
     {
       "name": "module_desc",
@@ -14,7 +18,7 @@
     },
     {
       "name": "EntryAbility_label",
-      "value": "趣智校园热水"
+      "value": "沐芳"
     },
     {
       "name": "EntryFormAbility_desc",
@@ -26,7 +30,7 @@
     },
     {
       "name": "widget_desc",
-      "value": "桌面快速打开、开热水和关热水。"
+      "value": "从桌面查看余额、设备状态与用水时长，快速开关热水。"
     },
     {
       "name": "widget_display_name",

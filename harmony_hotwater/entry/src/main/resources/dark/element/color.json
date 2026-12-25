@@ -2,11 +2,11 @@
   "color": [
     {
       "name": "start_window_background",
-      "value": "#08111F"
+      "value": "#0C1625"
     },
     {
       "name": "app_background",
-      "value": "#08111F"
+      "value": "#0C1625"
     },
     {
       "name": "text_primary",
@@ -177,32 +177,72 @@
       "value": "#336D3B34"
     },
     {
-      "name": "widget_background",
-      "value": "#08111F"
+      "name": "widget_surface_top",
+      "value": "#FB1B2A40"
     },
     {
-      "name": "widget_border",
-      "value": "#4063778E"
+      "name": "widget_surface_bottom",
+      "value": "#FC16202F"
     },
     {
-      "name": "widget_button_open_background",
-      "value": "#17314F"
+      "name": "widget_edge",
+      "value": "#35FFFFFF"
     },
     {
-      "name": "widget_button_close_background",
-      "value": "#3B2620"
+      "name": "widget_ink",
+      "value": "#F2F7FF"
     },
     {
-      "name": "widget_status_error",
+      "name": "widget_muted",
+      "value": "#A9B7CE"
+    },
+    {
+      "name": "widget_control",
+      "value": "#263A5C"
+    },
+    {
+      "name": "widget_control_ink",
+      "value": "#D9E8FF"
+    },
+    {
+      "name": "widget_active_start",
+      "value": "#AFC4FF"
+    },
+    {
+      "name": "widget_active_end",
+      "value": "#9DBAF5"
+    },
+    {
+      "name": "widget_stop_start",
       "value": "#FFB39C"
     },
     {
-      "name": "widget_status_close",
-      "value": "#FFC0AF"
+      "name": "widget_stop_end",
+      "value": "#F2A28C"
     },
     {
-      "name": "widget_status_open",
+      "name": "widget_action_text",
+      "value": "#11213B"
+    },
+    {
+      "name": "widget_thumb",
+      "value": "#1B2432"
+    },
+    {
+      "name": "widget_idle",
       "value": "#9AE4C5"
+    },
+    {
+      "name": "widget_using",
+      "value": "#AFC4FF"
+    },
+    {
+      "name": "widget_offline",
+      "value": "#FFB39C"
+    },
+    {
+      "name": "widget_occupied",
+      "value": "#FFD38A"
     }
   ]
 }

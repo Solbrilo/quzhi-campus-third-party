@@ -185,32 +185,72 @@
       "value": "#50FFC8A8"
     },
     {
-      "name": "widget_background",
-      "value": "#B8FFFFFF"
+      "name": "widget_surface_top",
+      "value": "#FCFFFFFF"
     },
     {
-      "name": "widget_border",
-      "value": "#4CFFFFFF"
+      "name": "widget_surface_bottom",
+      "value": "#F4EAF2FF"
     },
     {
-      "name": "widget_button_open_background",
-      "value": "#DFF1FF"
+      "name": "widget_edge",
+      "value": "#E6FFFFFF"
     },
     {
-      "name": "widget_button_close_background",
-      "value": "#FFE7E0"
+      "name": "widget_ink",
+      "value": "#11213B"
     },
     {
-      "name": "widget_status_error",
+      "name": "widget_muted",
+      "value": "#606D86"
+    },
+    {
+      "name": "widget_control",
+      "value": "#D9E9FF"
+    },
+    {
+      "name": "widget_control_ink",
+      "value": "#23457D"
+    },
+    {
+      "name": "widget_active_start",
+      "value": "#4373BD"
+    },
+    {
+      "name": "widget_active_end",
+      "value": "#365FA6"
+    },
+    {
+      "name": "widget_stop_start",
+      "value": "#BA4D39"
+    },
+    {
+      "name": "widget_stop_end",
+      "value": "#AB422F"
+    },
+    {
+      "name": "widget_action_text",
+      "value": "#F7FAFF"
+    },
+    {
+      "name": "widget_thumb",
+      "value": "#F4F8FF"
+    },
+    {
+      "name": "widget_idle",
+      "value": "#16724F"
+    },
+    {
+      "name": "widget_using",
+      "value": "#3A67B3"
+    },
+    {
+      "name": "widget_offline",
       "value": "#B84B36"
     },
     {
-      "name": "widget_status_close",
-      "value": "#A9553A"
-    },
-    {
-      "name": "widget_status_open",
-      "value": "#2A6C57"
+      "name": "widget_occupied",
+      "value": "#8A5200"
     }
   ]
 }

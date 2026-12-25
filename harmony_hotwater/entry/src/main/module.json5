@@ -14,6 +14,11 @@
     "pages": "$profile:main_pages",
     "requestPermissions": [
       {
+        "name": "ohos.permission.ACCESS_BLUETOOTH",
+        "reason": "$string:nearby_reason",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+      },
+      {
         "name": "ohos.permission.INTERNET"
       },
       {
@@ -50,6 +55,7 @@
         "startWindowIcon": "$media:app_icon",
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
+        "metadata": [{ "name": "ohos.arkui.shortcuts", "resource": "$profile:shortcuts" }],
         "skills": [
           {
             "entities": [
@@ -63,6 +69,12 @@
       }
     ],
     "extensionAbilities": [
+      {
+        "name": "SettlementAbility",
+        "srcEntry": "./ets/entryability/SettlementAbility.ets",
+        "type": "workScheduler",
+        "exported": false
+      },
       {
         "name": "EntryFormAbility",
         "srcEntry": "./ets/entryformability/EntryFormAbility.ets",

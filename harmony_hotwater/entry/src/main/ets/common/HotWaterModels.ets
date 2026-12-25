@@ -9,13 +9,16 @@ export class HotWaterConfig {
   phoneSystem: string = ''
   version: string = ''
 
-  isComplete(): boolean {
+  hasAccount(): boolean {
     return this.projectId > 0 &&
       this.userId > 0 &&
       this.accountId > 0 &&
       this.loginCode.length > 0 &&
-      this.telephone.length > 0 &&
-      this.snCode.length > 0
+      this.telephone.length > 0
+  }
+
+  isComplete(): boolean {
+    return this.hasAccount() && this.snCode.length > 0
   }
 
   static maskMiddle(value: string, left: number = 6, right: number = 4): string {

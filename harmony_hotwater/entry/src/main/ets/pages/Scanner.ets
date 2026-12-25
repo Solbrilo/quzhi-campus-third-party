@@ -1,9 +1,11 @@
+import { PaletteColors } from '../common/Theme'
 import { ConfigFlowBridge } from '../common/ConfigFlowBridge'
 import { DeviceScanner } from '../components/DeviceScanner'
 
 @Entry
 @Component
 struct Scanner {
+  @StorageProp('waterColors') colors: PaletteColors = new PaletteColors()
   @StorageProp('statusBarHeight') statusBarHeight: number = 0
   @StorageProp('bottomSafeHeight') bottomSafeHeight: number = 0
   @State pageVisible: boolean = true
@@ -49,45 +51,47 @@ struct Scanner {
   }
 
   build() {
-    Column() {
-      Row({ space: 14 }) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.chevron_backward'))
-            .fontSize(23)
-            .fontColor([$r('app.color.text_primary')])
-        }
-        .width(48)
-        .height(48)
-        .backgroundColor($r('app.color.card_background'))
-        .enabled(!this.accepting)
-        .accessibilityText('返回')
-        .onClick(() => this.goBack())
+    WithTheme({ theme: this.colors.nativeTheme() }) {
+      Column() {
+        Row({ space: 14 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.chevron_backward'))
+              .fontSize(23)
+              .fontColor([this.colors.primary])
+          }
+          .width(48)
+          .height(48)
+          .backgroundColor(this.colors.card)
+          .enabled(!this.accepting)
+          .accessibilityText('返回')
+          .onClick(() => this.goBack())
 
-        Text('扫描设备二维码')
-          .fontSize(24)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
+          Text('扫描设备二维码')
+            .fontSize(24)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.colors.primary)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Blank()
+        if (this.pageVisible) {
+          DeviceScanner({
+            onScanned: (snCode: string) => this.acceptSnCode(snCode)
+          })
+        }
+        Blank()
       }
       .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      Blank()
-      if (this.pageVisible) {
-        DeviceScanner({
-          onScanned: (snCode: string) => this.acceptSnCode(snCode)
-        })
-      }
-      Blank()
+      .height('100%')
+      .padding({
+        left: 20,
+        right: 20,
+        top: 18 + this.statusBarHeight,
+        bottom: 18 + this.bottomSafeHeight
+      })
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      .backgroundColor(this.colors.background)
     }
-    .width('100%')
-    .height('100%')
-    .padding({
-      left: 20,
-      right: 20,
-      top: 18 + this.statusBarHeight,
-      bottom: 18 + this.bottomSafeHeight
-    })
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-    .backgroundColor($r('app.color.app_background'))
   }
 }

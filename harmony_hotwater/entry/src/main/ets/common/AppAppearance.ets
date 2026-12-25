@@ -1,3 +1,5 @@
+import { ConfigurationConstant } from '@kit.AbilityKit'
+import { Theme, publishTheme } from './Theme'
 import preferences from '@ohos.data.preferences'
 import type common from '@ohos.app.ability.common'
 
@@ -67,8 +69,29 @@ export class AppAppearanceStore {
   }
 }
 
+export function resolveDarkMode(themeMode: string, systemDark: boolean): boolean {
+  if (themeMode === AppearanceThemeMode.DARK) return true
+  if (themeMode === AppearanceThemeMode.LIGHT) return false
+  return systemDark
+}
+
+// Ability color-mode constants and ArkUI ColorMode use opposite numeric values.
+export function updateWindowAppearance(mode?: ConfigurationConstant.ColorMode): void {
+  if (mode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT ||
+    mode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK) {
+    AppStorage.setOrCreate('windowColorDark', mode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK)
+  }
+  const selected = AppStorage.get<string>(APPEARANCE_THEME_MODE_KEY) ?? AppearanceThemeMode.SYSTEM
+  const dark = resolveDarkMode(selected, AppStorage.get<boolean>('windowColorDark') ?? false)
+  if (AppStorage.get<boolean>('appearanceDark') === dark) return
+  AppStorage.setOrCreate('appearanceDark', dark)
+  const theme = AppStorage.get<Theme>('waterTheme')
+  if (theme) publishTheme(theme, dark)
+}
+
 export function publishAppearance(appearance: AppAppearance): void {
   AppStorage.setOrCreate(APPEARANCE_THEME_MODE_KEY, normalizeThemeMode(appearance.themeMode))
+  updateWindowAppearance()
   AppStorage.setOrCreate(APPEARANCE_MATERIAL_TYPE_KEY, normalizeMaterialType(appearance.materialType))
   AppStorage.setOrCreate(APPEARANCE_MATERIAL_LEVEL_KEY, normalizeMaterialLevel(appearance.materialLevel))
 }

@@ -1,3 +1,5 @@
+import { DiagnosticEvent, RecentDiagnostics } from '../common/RecentDiagnostics'
+import { PaletteColors } from '../common/Theme'
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit'
 import { customScan, scanBarcode, scanCore } from '@kit.ScanKit'
 import type { BusinessError } from '@ohos.base'
@@ -9,6 +11,7 @@ const SCANNER_SESSION_COORDINATOR = new ScannerSessionCoordinator()
 
 @Component
 export struct DeviceScanner {
+  @StorageProp('waterColors') colors: PaletteColors = new PaletteColors()
   onScanned: (snCode: string) => Promise<boolean> = async () => false
 
   @State cameraGranted: boolean = false
@@ -129,6 +132,7 @@ export struct DeviceScanner {
           height: this.scannerSize,
           surfaceId: surfaceId
         }
+        RecentDiagnostics.record(DiagnosticEvent.SCAN)
         this.started = true
         customScan.start(
           viewControl,
@@ -154,6 +158,7 @@ export struct DeviceScanner {
       this.flashLightOn = false
       this.lifecycleGeneration++
       if (this.pageVisible) {
+        RecentDiagnostics.record(DiagnosticEvent.SCAN_ERROR)
         this.statusText = '相机暂时不可用，请稍后重试'
         this.statusIsError = true
         this.canRetry = true
@@ -177,6 +182,7 @@ export struct DeviceScanner {
       this.lifecycleGeneration++
       await this.stopAndRelease()
       if (this.pageVisible) {
+        RecentDiagnostics.record(DiagnosticEvent.SCAN_ERROR)
         this.statusText = '相机暂时不可用，请稍后重试'
         this.statusIsError = true
         this.canRetry = true
@@ -192,6 +198,7 @@ export struct DeviceScanner {
       }
     }
     if (snCode === null) {
+      RecentDiagnostics.record(DiagnosticEvent.PAIR_INVALID)
       this.statusText = '这不是趣智校园热水设备二维码'
       this.statusIsError = true
       try {
@@ -214,6 +221,7 @@ export struct DeviceScanner {
       return
     }
     this.handled = true
+    RecentDiagnostics.record(DiagnosticEvent.SCAN_FOUND)
     this.statusText = '设备二维码识别成功'
     this.statusIsError = false
     await this.stopAndRelease()
@@ -352,10 +360,10 @@ export struct DeviceScanner {
           Column({ space: 10 }) {
             SymbolGlyph($r('sys.symbol.camera'))
               .fontSize(38)
-              .fontColor([$r('app.color.text_secondary')])
+              .fontColor([this.colors.secondary])
             Text('请先允许使用相机')
               .fontSize(15)
-              .fontColor($r('app.color.text_secondary'))
+              .fontColor(this.colors.secondary)
           }
           .alignItems(HorizontalAlign.Center)
         }
@@ -366,16 +374,16 @@ export struct DeviceScanner {
       .onAreaChange((oldValue: Area, newValue: Area) => this.onScannerAreaChange(newValue))
       .borderRadius(24)
       .clip(true)
-      .backgroundColor($r('app.color.input_background'))
-      .border({ width: 1, color: $r('app.color.card_border'), style: BorderStyle.Solid })
+      .backgroundColor(this.colors.input)
+      .border({ width: 1, color: this.colors.border, style: BorderStyle.Solid })
 
       Row({ space: 10 }) {
         SymbolGlyph($r('sys.symbol.qrcode'))
           .fontSize(20)
-          .fontColor([$r('app.color.accent_text')])
+          .fontColor([this.colors.accent])
         Text(this.statusText)
           .fontSize(13)
-          .fontColor(this.statusIsError ? $r('app.color.error_text') : $r('app.color.text_secondary'))
+          .fontColor(this.statusIsError ? this.colors.error : this.colors.secondary)
           .layoutWeight(1)
 
         if (this.flashLightReady) {
@@ -383,16 +391,16 @@ export struct DeviceScanner {
             if (this.flashLightOn) {
               SymbolGlyph($r('sys.symbol.flashlight_off'))
                 .fontSize(21)
-                .fontColor([$r('app.color.text_primary')])
+                .fontColor([this.colors.primary])
             } else {
               SymbolGlyph($r('sys.symbol.flashlight_on'))
                 .fontSize(21)
-                .fontColor([$r('app.color.text_primary')])
+                .fontColor([this.colors.primary])
             }
           }
           .width(40)
           .height(40)
-          .backgroundColor($r('app.color.button_soft_background'))
+          .backgroundColor(this.colors.soft)
           .accessibilityText(this.flashLightOn ? '关闭手电筒' : '打开手电筒')
           .onClick(() => this.toggleFlashLight())
         }
@@ -401,7 +409,7 @@ export struct DeviceScanner {
       .constraintSize({ maxWidth: MAX_SCANNER_SIZE })
       .padding(12)
       .borderRadius(16)
-      .backgroundColor($r('app.color.input_background'))
+      .backgroundColor(this.colors.input)
 
       if (!this.cameraGranted || this.canRetry) {
         Button(this.cameraGranted && this.canRetry ? '重试相机' :
@@ -409,8 +417,8 @@ export struct DeviceScanner {
           .type(ButtonType.Capsule)
           .width('100%')
           .constraintSize({ maxWidth: MAX_SCANNER_SIZE })
-          .backgroundColor($r('app.color.accent_button_background'))
-          .fontColor($r('app.color.accent_button_text'))
+          .backgroundColor(this.colors.accent)
+          .fontColor(this.colors.onAccent)
           .enabled(!this.requestingPermission)
           .accessibilityText(this.permissionNeedsSettings ? '前往设置授权相机' : '允许相机权限')
           .onClick(() => this.retryCamera())

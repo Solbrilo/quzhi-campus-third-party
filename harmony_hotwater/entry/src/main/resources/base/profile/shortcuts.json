@@ -1,0 +1,49 @@
+{
+  "shortcuts": [
+    {
+      "shortcutId": "bath",
+      "label": "$string:shortcut_bath",
+      "icon": "$media:app_icon",
+      "wants": [
+        {
+          "bundleName": "cn.qzxy.hotwater.hm",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "widgetAction": "bath"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "code",
+      "label": "$string:shortcut_code",
+      "icon": "$media:app_icon",
+      "wants": [
+        {
+          "bundleName": "cn.qzxy.hotwater.hm",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "widgetAction": "code"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "bills",
+      "label": "$string:shortcut_bills",
+      "icon": "$media:app_icon",
+      "wants": [
+        {
+          "bundleName": "cn.qzxy.hotwater.hm",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "widgetAction": "bills"
+          }
+        }
+      ]
+    }
+  ]
+}
