@@ -1,28 +1,24 @@
-# HarmonyOS 热水应用
+# 沐芳 HarmonyOS NEXT 应用
 
-这是趣智校园第三方热水控制项目的 HarmonyOS NEXT 客户端，使用 ArkTS、ArkUI、Network Kit 和 Scan Kit 实现。当前源码版本为 `2.3.1 (2003001)`，兼容 HarmonyOS SDK `6.1.0(23)`，目标 SDK 为 `6.1.1(24)`。
+沐芳是趣智校园的第三方客户端，使用 ArkTS、ArkUI、Network Kit 和 Scan Kit。当前源码版本为 `4.1.4 (4001004)`。工程的兼容 SDK 为 `6.1.0(23)`，目标 SDK 为 `26.0.0`。
 
-[项目介绍](https://nebularive.top/project-qzxy-hotwater.php) · [仓库总览](../README.md)。两端独立迭代，根目录展示的 Android 充值面板、主题与校园消息截图不代表本端已提供对应功能。
+[仓库总览](../README.md) · [项目介绍](https://nebularive.top/project-qzxy-hotwater.php) · [Gitee Releases](https://gitee.com/Solbrilo/quzhi-campus-third-party/releases)
 
 ## 当前功能
 
-- “用水 / 账单 / 配置”三个主视图：查询余额和状态，开关热水、查看历史并维护配置。
-- 独立趣智校园登录页，配置页通过“登录趣智校园”按钮跳转。
-- 自动填写 `projectId`、`userId`、`accountId`、`loginCode` 和 `telephone`。
-- `snCode` 输入框右侧提供扫码入口，使用 Scan Kit 在 ArkUI `XComponent` 中显示实时相机画面，并只识别 QR Code。
-- 首次安装、重新安装及版本更新引导：两句欢迎诗依次整句从下向上淡入，每句完成时短振一次，最后显示作者；已有完整配置时快速开始会直接恢复主界面，仅缺 `snCode` 时恢复扫码，只有没有账号配置时才进入登录流程。
-- 登录和绑定均可跳过，之后可以从配置页补充。
-- 支持 JSON 配置导入导出，导出文件使用不含账号信息或特殊字符的固定名称。
-- HarmonyOS 服务卡片、深色模式、操作历史和应用内更新。
-- 密码只用于当前登录请求，不写入 Preferences 或热水配置。
+- **用水**。使用短信验证码或密码登录。学校采用键盘使用码时可跳过绑定，直接查看使用码和浴室空闲情况。需要手机开关水时可从附近设备或扫码绑定热水器，收藏常用设备。蓝牙用于发现设备，绑定和开关热水需要联网。
+- **账单**。按月或按年查看消费，关水后可查看本次扣款。「修改水价」按学校保存本地估算单价，默认每升 0.027 元，不影响实际结算。
+- **钱包与消息**。可查看余额、选择学校提供的支付宝充值套餐、查看校园消息和系统公告。付款后请刷新余额核对到账。
+- **设置**。可管理账户、首页双模式、主题和反馈。选择「附带最近日志」只对本次反馈生效。配置导入导出见[配置备份说明](#配置导入导出)。
+- **桌面入口**。长按应用图标可进入浴室、使用码或账单。服务卡片支持 `1×2`、`2×2`、`2×4` 和 `4×4` 四种规格，默认 `2×2`。
 
 ## 登录实现
 
-登录页向趣智校园发送表单请求：
+密码登录时，客户端向趣智校园发送表单请求，以下为请求格式示例。
 
 ```text
 POST https://v3-api.china-qzxy.cn/user/login
-version=1.1.11
+version=<客户端协议版本>
 phoneSystem=harmonyos
 telephone=<手机号>
 password=<MD5(UTF-8 密码) 的大写十六进制末 10 位>
@@ -49,16 +45,11 @@ KLCXKJ-Water,M,C47F0EDA85D8
 
 ## 新手引导
 
-引导完成状态同时记录应用 `versionCode` 和安装时间，用于覆盖首次安装、重新安装及版本更新；更新时会保留已保存的账号和设备配置，并从最远已完成的阶段继续：
+1. 在欢迎页轻点「快速开始」，按提示登录自己的趣智校园账号。
+2. 选择附近的热水器，或轻点「扫码配对」。只用使用码时可选择「跳过绑定，进入首页」。
+3. 绑定成功后轻点「立即开始」。在「设置 → 显示与外观」里可调整「首页显示双模式」。
 
-1. 竖排展示无逗号的两句诗。前句在右侧略高，后句在左侧下错；前句整句上浮并淡入后短振一次，再播放后句，最后由细竖线引出署名。
-2. 登录趣智校园，可选择“跳过登录”。
-3. “绑定你的热水器”实时扫码页，可选择“跳过绑定”直接进入主界面。
-4. 扫码保存成功后显示完成页，点击“立即开始”进入主界面；已有完整配置时直接完成引导，不再要求重新登录。
-
-欢迎页的“快速开始”按钮独立固定在底部安全区，不参与中部诗句布局。
-
-页面返回、异步登录和扫码保存都带有当前流程校验，避免旧请求回调覆盖新页面状态。
+更新后可通过「看看新变化」了解双模式、常用设备和关水扣款，也可以在「关于应用」中重新查看。
 
 ## 配置导入导出
 
@@ -86,20 +77,23 @@ $deveco = 'D:\DevEco Studio'
 $env:NODE_HOME = Join-Path $deveco 'tools\node'
 $env:DEVECO_SDK_HOME = Join-Path $deveco 'sdk'
 $ohpm = Join-Path $deveco 'tools\ohpm\bin\ohpm.bat'
-$hvigor = Join-Path $deveco 'tools\hvigor\bin\hvigorw.bat'
+$env:JAVA_HOME = Join-Path $deveco 'jbr'
+$env:Path = "$env:JAVA_HOME\bin;$env:NODE_HOME;$env:Path"
+$node = Join-Path $env:NODE_HOME 'node.exe'
+$hvigor = Join-Path $deveco 'tools\hvigor\bin\hvigorw.js'
 
 & $ohpm install
-& $hvigor --mode module -p product=default test --no-daemon --no-incremental --parallel
-& $hvigor --mode module -p product=default -p buildMode=release assembleHap --no-daemon --no-incremental --parallel
+& $node $hvigor --mode module -p product=default test --no-daemon --no-incremental --parallel
+& $node $hvigor --mode module -p product=default -p buildMode=release assembleHap --no-daemon --no-incremental --parallel
 ```
 
-本次改动的单元测试为 49/49 通过，Release HAP 构建成功。签名产物输出到：
+使用默认产品构建时，签名产物通常位于以下路径。实际路径以当前构建输出为准。
 
 ```text
 entry/build/default/outputs/default/entry-default-signed.hap
 ```
 
-测试覆盖登录请求格式与响应、二维码解析、版本引导门控、配置身份切换和抓包字段提取。
+本地测试覆盖登录、校园数据、主题、反馈、服务卡片和余额结算等逻辑。Gitee 正式发布时，标签使用 `v4.1.4`，附件命名为 `hotwater-harmony-v4.1.4.hap`。
 
 ## 已知边界
 
