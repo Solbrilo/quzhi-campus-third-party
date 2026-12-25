@@ -44,6 +44,9 @@
             </intent-filter>
         </activity>
 
+        <activity-alias android:name=".WidgetShortcutActivity" android:targetActivity=".MainActivity"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -71,6 +74,24 @@
             android:label="@string/widget_switch_name">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/hotwater_switch_widget_info" />
+        </receiver>
+
+        <receiver android:name=".UseCodeMiniWidgetProvider" android:exported="false"
+            android:label="@string/widget_code_mini_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_code_mini_info" />
+        </receiver>
+
+        <receiver android:name=".UseCodeDuoWidgetProvider" android:exported="false"
+            android:label="@string/widget_code_duo_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_code_duo_info" />
+        </receiver>
+
+        <receiver android:name=".UseCodeWalletWidgetProvider" android:exported="false"
+            android:label="@string/widget_code_wallet_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_code_wallet_info" />
         </receiver>
 
         <service

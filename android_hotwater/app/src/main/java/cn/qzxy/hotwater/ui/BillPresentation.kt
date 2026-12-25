@@ -4,6 +4,15 @@ import cn.qzxy.hotwater.ServerBill
 import java.math.BigDecimal
 import java.math.RoundingMode
 
+internal val DEFAULT_WATER_PRICE = BigDecimal("0.027")
+private val pricePattern = Regex("""(?:[0-9]{1,6}(?:[.][0-9]{1,6})?|[.][0-9]{1,6})""")
+
+internal fun parseWaterPrice(input: String): BigDecimal? {
+    val value = input.trim()
+    if (!pricePattern.matches(value)) return null
+    return value.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }?.stripTrailingZeros()
+}
+
 internal enum class BillScope {
     YEAR,
     MONTH,
@@ -64,6 +73,7 @@ internal fun filterBillEntries(
 internal fun groupBillEntries(
     entries: List<BillEntry>,
     grouping: BillGrouping,
+    price: BigDecimal = DEFAULT_WATER_PRICE,
 ): List<BillGroup> {
     val groups = linkedMapOf<String, MutableList<BillEntry>>()
     entries.forEach { entry ->
@@ -82,18 +92,19 @@ internal fun groupBillEntries(
                 BillGrouping.MONTH -> "${first.year}年${first.month}月"
             },
             entries = groupEntries,
-            summary = summarizeBillEntries(groupEntries),
+            summary = summarizeBillEntries(groupEntries, price),
         )
     }
 }
 
-internal fun summarizeBillEntries(entries: List<BillEntry>): BillSummary {
+internal fun summarizeBillEntries(entries: List<BillEntry>, price: BigDecimal = DEFAULT_WATER_PRICE): BillSummary {
     var settledCount = 0
     var pendingCount = 0
     var totalMilliYuan = 0L
     var totalWaterMilliLiters = 0L
     var waterRecordCount = 0
     var estimatedWaterRecordCount = 0
+    var estimatedAmount = 0L
 
     entries.forEach { entry ->
         val milliYuan = entry.bill.amountMilliYuan
@@ -104,12 +115,20 @@ internal fun summarizeBillEntries(entries: List<BillEntry>): BillSummary {
             settledCount += 1
             totalMilliYuan = saturatingAdd(totalMilliYuan, milliYuan)
         }
-        billWaterVolume(entry.bill)?.let { volume ->
+        val measured = entry.bill.waterMilliLiters?.takeIf { it >= 0L }
+        if (measured != null) {
             waterRecordCount++
-            totalWaterMilliLiters = saturatingAdd(totalWaterMilliLiters, volume.milliLiters)
-            if (volume.estimated) estimatedWaterRecordCount++
+            totalWaterMilliLiters = saturatingAdd(totalWaterMilliLiters, measured)
+        } else if (milliYuan != null) {
+            estimatedAmount = saturatingAdd(estimatedAmount, milliYuan)
+            estimatedWaterRecordCount++
         }
     }
+    // Round only once per summary, even when the price yields fractional milliliters.
+    estimateWaterMilliLiters(estimatedAmount, price)?.let {
+        totalWaterMilliLiters = saturatingAdd(totalWaterMilliLiters, it)
+        waterRecordCount += estimatedWaterRecordCount
+    } ?: run { estimatedWaterRecordCount = 0 }
 
     return BillSummary(
         recordCount = entries.size,
@@ -122,20 +141,19 @@ internal fun summarizeBillEntries(entries: List<BillEntry>): BillSummary {
     )
 }
 
-/** 2.565 yuan / 95 L and 0.189 yuan / 7 L both resolve to 27 milli-yuan per liter. */
-internal fun estimateWaterMilliLiters(amountMilliYuan: Long): Long? {
-    if (amountMilliYuan < 0L) return null
+/** milli-yuan / (yuan per liter) gives milliliters. */
+internal fun estimateWaterMilliLiters(amountMilliYuan: Long, price: BigDecimal = DEFAULT_WATER_PRICE): Long? {
+    if (amountMilliYuan < 0L || price.signum() <= 0) return null
     return runCatching {
         BigDecimal.valueOf(amountMilliYuan)
-            .multiply(BigDecimal.valueOf(1_000L))
-            .divide(BigDecimal.valueOf(27L), 0, RoundingMode.HALF_UP)
+            .divide(price, 0, RoundingMode.HALF_UP)
             .longValueExact()
     }.getOrNull()
 }
 
-internal fun billWaterVolume(bill: ServerBill): BillWaterVolume? =
+internal fun billWaterVolume(bill: ServerBill, price: BigDecimal = DEFAULT_WATER_PRICE): BillWaterVolume? =
     bill.waterMilliLiters?.takeIf { it >= 0L }?.let { BillWaterVolume(it, estimated = false) }
-        ?: bill.amountMilliYuan?.let(::estimateWaterMilliLiters)?.let {
+        ?: bill.amountMilliYuan?.let { estimateWaterMilliLiters(it, price) }?.let {
             BillWaterVolume(it, estimated = true)
         }
 

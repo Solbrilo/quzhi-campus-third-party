@@ -1,0 +1,32 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_glass_background" android:orientation="vertical"
+    android:padding="9dp" android:gravity="center">
+    <LinearLayout android:id="@+id/widget_view_wallet" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1.45" android:orientation="vertical"
+        android:gravity="center">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/widget_code_balance" android:textSize="11sp" android:maxLines="1"
+            android:includeFontPadding="false" android:textColor="@color/widget_muted" />
+        <TextView android:id="@+id/widget_code_amount" android:layout_width="match_parent"
+            android:layout_height="0dp" android:layout_weight="1" android:gravity="center"
+            android:includeFontPadding="false" android:text="@string/widget_code_unknown"
+            android:maxLines="1" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp"
+            android:autoSizeMaxTextSize="26sp" android:autoSizeStepGranularity="1sp"
+            android:textStyle="bold" android:textColor="@color/widget_ink" />
+    </LinearLayout>
+    <TextView android:id="@+id/widget_view_code" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="6dp"
+        android:background="@drawable/widget_switch_track_open" android:gravity="center"
+        android:text="@string/widget_code_view" android:textStyle="bold" android:maxLines="1"
+        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp"
+        android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp"
+        android:textColor="@color/widget_action_text" />
+    <TextView android:id="@+id/widget_view_bath" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="6dp"
+        android:background="@drawable/widget_action_secondary" android:gravity="center"
+        android:text="@string/widget_code_bath_full" android:textStyle="bold" android:maxLines="1"
+        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp"
+        android:autoSizeMaxTextSize="14sp" android:autoSizeStepGranularity="1sp"
+        android:textColor="@color/widget_control_ink" />
+</LinearLayout>

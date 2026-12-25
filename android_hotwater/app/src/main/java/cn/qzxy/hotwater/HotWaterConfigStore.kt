@@ -98,6 +98,15 @@ class HotWaterConfigStore(context: Context) : HotWaterSessionStore {
             .commit()
     }
 
+    fun billWaterPrice(projectId: Int): String =
+        prefs.getString("bill_water_price_$projectId", null).orEmpty()
+
+    fun saveBillWaterPrice(projectId: Int, value: String): Boolean = synchronized(PERSISTED_STATE_LOCK) {
+        if (prefs.getIntOrNull(KEY_PROJECT_ID) != projectId) return@synchronized false
+        prefs.edit().putString("bill_water_price_$projectId", value).apply()
+        true
+    }
+
     fun loadConfig(): HotWaterConfig {
         return HotWaterConfig(
             projectId = prefs.getIntOrNull(KEY_PROJECT_ID),
@@ -115,6 +124,10 @@ class HotWaterConfigStore(context: Context) : HotWaterSessionStore {
     var bathroomId: Int?
         get() = prefs.getInt("bathroom_id", 0).takeIf { it > 0 }
         set(value) { prefs.edit().putInt("bathroom_id", value ?: 0).apply() }
+
+    var bathFloor: Int?
+        get() = prefs.getIntOrNull("bath_floor")
+        set(value) { prefs.edit().putIntIfNotNull("bath_floor", value).apply() }
 
     var bathShortcut: Boolean
         get() = prefs.getBoolean("bath_shortcut", true)
@@ -137,7 +150,7 @@ class HotWaterConfigStore(context: Context) : HotWaterSessionStore {
             val previous = loadConfig()
             val accountChanged = previous.copy(snCode = config.snCode).hasDifferentIdentityFrom(config)
             prefs.edit().apply {
-                if (accountChanged) remove("favorite_heaters").remove("bathroom_id")
+                if (accountChanged) remove("favorite_heaters").remove("bathroom_id").remove("bath_floor")
                 if (accountChanged || previous.snCode != config.snCode) remove("use_code_mode")
             }
                 .putIntIfNotNull(KEY_PROJECT_ID, config.projectId)

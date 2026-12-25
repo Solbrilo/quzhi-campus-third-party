@@ -1,9 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">沐芳</string>
-    <string name="widget_name">热水一键开关</string>
-    <string name="widget_description">桌面小组件，可一键开热水或关热水。</string>
+    <string name="widget_name">热水与余额 · 2×2</string>
+    <string name="widget_description">查看余额、刷新状态、开关热水，拉伸后可显示用水时长。</string>
     <string name="tile_name">热水开关</string>
     <string name="widget_switch_name">热水滑动开关 · 2×1</string>
-    <string name="widget_switch_description">点击绿色区域开水，点击红色区域关水</string>
+    <string name="widget_switch_description">轻点开热水或关热水，点击状态打开应用。</string>
+    <string name="widget_code_mini_name">使用码 · 1×1</string>
+    <string name="widget_code_mini_description">点按进入应用查看使用码。</string>
+    <string name="widget_code_duo_name">使用码与浴室 · 2×1</string>
+    <string name="widget_code_duo_description">查看使用码或查询各层浴室空闲情况。</string>
+    <string name="widget_code_wallet_name">使用码与余额 · 2×2</string>
+    <string name="widget_code_wallet_description">查看最近同步的余额，快速进入使用码和浴室页面。</string>
+    <string name="widget_code_label">使用码</string>
+    <string name="widget_code_view">查看使用码</string>
+    <string name="widget_code_bath">查空闲</string>
+    <string name="widget_code_bath_full">浴室空闲</string>
+    <string name="widget_code_balance">可用余额</string>
+    <string name="widget_code_amount">¥ %1$s</string>
+    <string name="widget_code_unknown">去查看</string>
 </resources>

@@ -1,0 +1,30 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:layoutDirection="ltr"
+    android:background="@drawable/widget_glass_background" android:orientation="vertical" android:padding="12dp">
+    <include layout="@layout/widget_card_header" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingHorizontal="4dp">
+            <TextView android:id="@id/widget_classic_balance_label" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="可用余额" android:maxLines="1"
+                android:textSize="11sp" android:textColor="@color/widget_muted" />
+            <TextView android:id="@id/widget_classic_balance" android:layout_width="match_parent" android:layout_height="32dp"
+                android:gravity="center_vertical" android:includeFontPadding="false" android:fontFeatureSettings="tnum"
+                android:textColor="@color/widget_ink" android:textStyle="bold" android:maxLines="1"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="12sp" android:autoSizeMaxTextSize="32sp" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingHorizontal="4dp">
+            <TextView android:id="@id/widget_time_label" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="end" android:maxLines="1" android:textSize="11sp" android:textColor="@color/widget_muted" />
+            <Chronometer android:id="@id/widget_elapsed" android:layout_width="match_parent" android:layout_height="32dp"
+                android:gravity="end|center_vertical" android:includeFontPadding="false" android:fontFeatureSettings="tnum"
+                android:textColor="@color/widget_control_ink" android:maxLines="1" android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="26sp" />
+            <TextView android:id="@id/widget_expanded_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="end" android:maxLines="2" android:ellipsize="end" android:textSize="13sp" android:textColor="@color/widget_muted" />
+        </LinearLayout>
+    </LinearLayout>
+    <include layout="@layout/widget_actions" />
+</LinearLayout>

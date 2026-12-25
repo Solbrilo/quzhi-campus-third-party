@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="32dp"
+    android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="4dp">
+    <ImageView android:id="@+id/widget_expanded_status_dot" android:layout_width="8dp" android:layout_height="8dp"
+        android:layout_marginEnd="6dp" android:src="@drawable/widget_led_idle" android:contentDescription="@null" />
+    <TextView android:id="@+id/widget_expanded_status" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+        android:textSize="12sp" android:text="热水器" android:textColor="@color/widget_ink" android:fontFamily="sans-serif-medium" />
+    <ImageView android:id="@+id/widget_refresh_button" android:layout_width="32dp" android:layout_height="32dp"
+        android:background="@drawable/widget_refresh_button" android:padding="6dp" android:src="@drawable/ic_widget_refresh"
+        android:contentDescription="刷新余额和设备状态" android:clickable="true" android:focusable="true" />
+</LinearLayout>

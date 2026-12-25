@@ -1,6 +1,7 @@
 package cn.qzxy.hotwater
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -147,6 +148,16 @@ class MainActivity : ComponentActivity() {
         }
 
         viewModel.initialize()
+        if (savedInstanceState == null) handleWidgetShortcut(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleWidgetShortcut(intent)
+    }
+
+    private fun handleWidgetShortcut(intent: Intent) {
+        WidgetShortcut.from(this, intent)?.let { viewModel.widgetShortcut.value = it }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

@@ -233,12 +233,13 @@ class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, Server
     private suspend fun execute(request: Request, httpClient: OkHttpClient = client): JSONObject {
         return suspendCancellableCoroutine { continuation ->
             val connectionRequest = QzxyConnectionState.beginRequest()
+            val timer = DiagnosticStage.forPath(request.url.encodedPath)?.let(RecentDiagnostics::begin)
             val call = httpClient.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     if (!continuation.isCancelled) {
-                        RecentDiagnostics.record(DiagnosticEvent.NETWORK_ERROR)
+                        timer?.finish(DiagnosticResult.failure(e)) ?: RecentDiagnostics.record(DiagnosticEvent.NETWORK_ERROR)
                         QzxyConnectionState.complete(connectionRequest, false)
                         continuation.resumeWithException(e)
                     }
@@ -255,12 +256,13 @@ class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, Server
                                         body,
                                     )
                                 ) {
+                                    timer?.finish(DiagnosticResult.AUTH_EXPIRED)
                                     QzxyConnectionState.complete(connectionRequest, true)
                                     continuation.resumeWithException(CredentialExpiredException())
                                     return
                                 }
                                 if (!response.isSuccessful) {
-                                    RecentDiagnostics.record(DiagnosticEvent.HTTP_ERROR)
+                                    timer?.finish(DiagnosticResult.http(response.code)) ?: RecentDiagnostics.record(DiagnosticEvent.HTTP_ERROR)
                                     QzxyConnectionState.complete(connectionRequest, false)
                                     continuation.resumeWithException(
                                         IOException("HTTP ${response.code}: $body")
@@ -273,6 +275,7 @@ class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, Server
                                     try {
                                         JSONObject(body)
                                     } catch (e: JSONException) {
+                                        timer?.finish(DiagnosticResult.INVALID_JSON)
                                         QzxyConnectionState.complete(connectionRequest, false)
                                         continuation.resumeWithException(
                                             IOException("服务器返回了非 JSON 数据: ${body.take(200)}", e)
@@ -282,12 +285,19 @@ class HotWaterApi : HotWaterRemoteDataSource, ServerBillRemoteDataSource, Server
                                 }
                                 QzxyConnectionState.complete(connectionRequest, body.isNotBlank())
                                 if (CredentialExpiryDetector.isExpiredServiceResponse(json)) {
+                                    timer?.finish(DiagnosticResult.AUTH_EXPIRED)
                                     QzxyConnectionState.complete(connectionRequest, true)
                                     continuation.resumeWithException(CredentialExpiredException())
                                     return
                                 }
+                                timer?.finish(when {
+                                    body.isBlank() -> DiagnosticResult.EMPTY
+                                    !json.optBoolean("success", true) || json.optInt("errorCode", 0) != 0 -> DiagnosticResult.REJECTED
+                                    else -> DiagnosticResult.OK
+                                })
                                 continuation.resume(json)
                             } catch (e: Exception) {
+                                timer?.finish(DiagnosticResult.failure(e))
                                 QzxyConnectionState.complete(connectionRequest, false)
                                 continuation.resumeWithException(e)
                             }

@@ -1,6 +1,12 @@
 package cn.qzxy.hotwater.ui
 
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
+import cn.qzxy.hotwater.designsystem.component.GlassInput
+import java.math.BigDecimal
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -66,6 +72,8 @@ fun RecordsPage(
     loggedIn: Boolean = true,
     credentialsExpired: Boolean = false,
     onLogin: () -> Unit = {},
+    loadPrice: () -> String = { "" },
+    savePrice: (String) -> Boolean = { true },
     onLoad: (BillQuery, Boolean) -> Unit,
 ) {
     val tokens = LocalGlassTokens.current
@@ -85,8 +93,22 @@ fun RecordsPage(
             month = selectedMonth,
         )
     }
-    val summary = remember(entries) { summarizeBillEntries(entries) }
-    val groups = remember(entries, grouping) { groupBillEntries(entries, grouping) }
+    var price by remember(accountKey, loggedIn) {
+        mutableStateOf(parseWaterPrice(loadPrice()) ?: DEFAULT_WATER_PRICE)
+    }
+    var editingPrice by remember(accountKey, loggedIn, credentialsExpired) { mutableStateOf(false) }
+    if (editingPrice) {
+        WaterPriceDialog(price, onDismiss = { editingPrice = false }) { next ->
+            savePrice(next.toPlainString()).also { saved ->
+                if (saved) {
+                    price = next
+                    editingPrice = false
+                }
+            }
+        }
+    }
+    val summary = remember(entries, price) { summarizeBillEntries(entries, price) }
+    val groups = remember(entries, grouping, price) { groupBillEntries(entries, grouping, price) }
     LaunchedEffect(query, accountKey, active, loggedIn, credentialsExpired) { if (active && loggedIn && !credentialsExpired) onLoad(query, false) }
     LaunchedEffect(query, grouping, accountKey) { collapsedGroupKeys = emptyList() }
 
@@ -121,7 +143,7 @@ fun RecordsPage(
         } else {
             item(key = "bill_filters") {
                 ScrollCardItem(listState, "bill_filters") {
-                BillFilters(scope, { scope = it }, selectedYear, selectedMonth, now) { period ->
+                BillFilters(scope, { scope = it }, selectedYear, selectedMonth, now, price, { editingPrice = true }) { period ->
                     selectedYear = period.year
                     selectedMonth = period.monthValue
                 }
@@ -161,7 +183,7 @@ fun RecordsPage(
                 groups.forEach { group ->
                     item(key = group.key) {
                         ScrollCardItem(listState, group.key) {
-                        BillGroupSection(group, group.key in collapsedGroupKeys) {
+                        BillGroupSection(group, group.key in collapsedGroupKeys, price) {
                             collapsedGroupKeys = if (group.key in collapsedGroupKeys) collapsedGroupKeys - group.key else collapsedGroupKeys + group.key
                         }
                         }
@@ -182,6 +204,8 @@ private fun BillFilters(
     selectedYear: Int,
     selectedMonth: Int,
     now: YearMonth,
+    price: BigDecimal,
+    onEditPrice: () -> Unit,
     onPeriodChange: (YearMonth) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().testTag("bill_filters").glassMaterial(GlassMaterial.Panel, 22.dp).padding(14.dp),
@@ -200,7 +224,53 @@ private fun BillFilters(
                 (1..if (selectedYear == now.year) now.monthValue else 12).map { BillPickerOption("$it", "${it}月") },
                 { onPeriodChange(YearMonth.of(selectedYear, it.key.toInt())) }, Modifier.weight(1f))
         }
+        val tokens = LocalGlassTokens.current
+        GlassPressable(onClick = onEditPrice, material = GlassMaterial.EmbeddedControl, cornerRadius = 14.dp,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().testTag("bill_price")) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("水价  ${price.toPlainString()} 元/升", color = tokens.textSecondary,
+                    fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Text("修改水价", color = tokens.accentPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+        }
     }
+}
+
+@Composable
+private fun WaterPriceDialog(price: BigDecimal, onDismiss: () -> Unit, onSave: (BigDecimal) -> Boolean) {
+    val tokens = LocalGlassTokens.current
+    var draft by rememberSaveable { mutableStateOf(price.toPlainString()) }
+    var failed by remember { mutableStateOf(false) }
+    val parsed = parseWaterPrice(draft)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.glassMaterial(GlassMaterial.Overlay, 28.dp),
+        containerColor = Color.Transparent, tonalElevation = 0.dp,
+        title = { Text("修改水价", color = tokens.textPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("按学校保存在本机，仅用于估算各账期的用水量，不影响实际扣款。",
+                    color = tokens.textSecondary, fontSize = 14.sp)
+                GlassInput(value = draft, onValueChange = { draft = it; failed = false },
+                    label = "水价（元/升）", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    errorMessage = when {
+                        parsed == null -> "请输入正数，整数和小数部分各最多 6 位"
+                        failed -> "保存失败，请重新打开账单后再试"
+                        else -> null
+                    })
+                TextButton(onClick = { draft = DEFAULT_WATER_PRICE.toPlainString(); failed = false }) {
+                    Text("恢复默认水价", color = tokens.accentPrimary)
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = tokens.textSecondary) } },
+        confirmButton = {
+            TextButton(enabled = parsed != null, onClick = { if (parsed != null) failed = !onSave(parsed) }) {
+                Text("保存", color = if (parsed != null) tokens.accentPrimary else tokens.textSecondary.copy(alpha = 0.45f))
+            }
+        },
+    )
 }
 
 @Composable
@@ -368,6 +438,7 @@ private fun BillMetric(
 private fun BillGroupSection(
     group: BillGroup,
     collapsed: Boolean,
+    price: BigDecimal,
     onClick: () -> Unit,
 ) {
     val motionEnabled = LocalGlassEnvironment.current.motionEnabled
@@ -403,7 +474,7 @@ private fun BillGroupSection(
                             color = LocalGlassTokens.current.borderLo,
                         )
                     }
-                    ConsumptionRecordRow(entry = entry)
+                    ConsumptionRecordRow(entry = entry, price = price)
                 }
             }
         }
@@ -494,10 +565,10 @@ private fun EmptyFilteredBillState() {
 }
 
 @Composable
-private fun ConsumptionRecordRow(entry: BillEntry) {
+private fun ConsumptionRecordRow(entry: BillEntry, price: BigDecimal) {
     val tokens = LocalGlassTokens.current
     val bill = entry.bill
-    val waterVolume = billWaterVolume(bill)
+    val waterVolume = billWaterVolume(bill, price)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth()) {

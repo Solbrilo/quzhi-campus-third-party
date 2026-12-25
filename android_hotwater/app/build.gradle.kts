@@ -20,8 +20,8 @@ android {
         applicationId = "cn.qzxy.hotwater"
         minSdk = 26
         targetSdk = 36
-        versionCode = 32
-        versionName = "4.1.3"
+        versionCode = 33
+        versionName = "4.1.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -71,6 +71,13 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        // Compress both ARM ABIs in the distributed APK. Android extracts the matching one at install time.
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
     }
 }
 

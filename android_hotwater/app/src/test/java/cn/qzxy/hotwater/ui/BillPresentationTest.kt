@@ -58,6 +58,32 @@ class BillPresentationTest {
         assertEquals(2, summary.estimatedWaterRecordCount)
     }
 
+    @Test fun customPriceRecalculatesEstimatesAndPreservesMeasuredVolumeAndMoney() {
+        val price = requireNotNull(parseWaterPrice(" 0.025000 "))
+        assertEquals("0.025", price.toPlainString())
+        val entries = buildBillEntries(listOf(
+            bill("1", 2026, 1, 1000), bill("2", 2026, 2, 500),
+            bill("measured", 2026, 2, 250).copy(waterMilliLiters = 5000),
+            bill("pending", 2026, 2, null)))
+        val summary = summarizeBillEntries(entries, price)
+        assertEquals(65000L, summary.totalWaterMilliLiters)
+        assertEquals(1750L, summary.totalMilliYuan)
+        assertEquals(1, summary.pendingCount)
+        assertEquals(2, summary.estimatedWaterRecordCount)
+        assertEquals(listOf(25000L, 40000L), groupBillEntries(entries, BillGrouping.MONTH, price)
+            .map { it.summary.totalWaterMilliLiters })
+        assertEquals(40000L, billWaterVolume(entries.last().bill, price)?.milliLiters)
+    }
+
+    @Test fun priceValidationAndRounding() {
+        listOf("", "0", "-1", "NaN", "1e3", "0.0012345", "1.2.3", "1000000").forEach {
+            assertNull(parseWaterPrice(it))
+        }
+        assertEquals(10000L, estimateWaterMilliLiters(275L, requireNotNull(parseWaterPrice(".0275"))))
+        assertEquals(963L, summarizeBillEntries(buildBillEntries(listOf(
+            bill("a", 2026, 1, 13), bill("b", 2026, 1, 13)))).totalWaterMilliLiters)
+    }
+
     @Test fun duplicateResponsesDoNotDoubleTheTotal() {
         val record = bill("same-order", 2026, 7, 120)
         assertEquals(120L, summarizeBillEntries(buildBillEntries(listOf(record, record))).totalMilliYuan)

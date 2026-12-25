@@ -85,6 +85,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _bathShortcut.value = store.bathShortcut
     }
 
+    fun billWaterPrice(projectId: Int?): String = projectId?.let(store::billWaterPrice).orEmpty()
+
+    fun saveBillWaterPrice(projectId: Int?, value: String): Boolean =
+        projectId != null && store.saveBillWaterPrice(projectId, value)
+
     fun loadServerBills(query: BillQuery, force: Boolean = false) {
         if (store.requiresReauthentication()) {
             // Bills are a read-only surface. If the user already chose to skip the
@@ -146,6 +151,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onCredentialExpired = { showCredentialExpiryPrompt() },
         preferredBathroomId = { store.bathroomId },
         onBathroomSelected = { store.bathroomId = it },
+        preferredFloor = { store.bathFloor },
+        onFloorSelected = { store.bathFloor = it },
     )
     val bathState = bathController.state
 
@@ -177,6 +184,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             bathController.load(config, force = true)
         }
     }
+
+    internal val widgetShortcut = MutableStateFlow<WidgetShortcut?>(null)
 
     fun loadUseCode(force: Boolean = false) {
         if (store.requiresReauthentication()) { showCredentialExpiryPrompt(); return }
@@ -229,6 +238,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         store.favoriteHeaters = next
         _favorites.value = next
+        if (code == config.snCode) HotWaterWidgetUi.updateAllWidgets(getApplication())
     }
 
     private var accountBalanceJob: Job? = null
@@ -256,7 +266,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val current = _snapshot.value ?: buildPlaceholderSnapshot(config)
         if (current.hasCachedOrder || current.closeBalance?.let { it.charge == null } == true ||
             store.loadPendingSettlements().isNotEmpty()) return
-        _snapshot.value = current.copy(balanceYuan = value, balanceLabel = "%.2f".format(java.util.Locale.CHINA, value))
+        val updated = current.copy(balanceYuan = value, balanceLabel = "%.2f".format(java.util.Locale.CHINA, value))
+        _snapshot.value = updated
+        // Code-only accounts have no heater operation to publish their wallet snapshot.
+        if (!config.isComplete() && store.saveWidgetSnapshot(updated, store.loadStateGeneration())) {
+            HotWaterWidgetUi.updateAllWidgets(getApplication())
+        }
     }
 
     private val _accountProfile = MutableStateFlow(AccountProfile())
@@ -519,7 +534,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val current = store.loadConfig()
         if (!current.hasAccount() && !announce) return
         if (controlOffline()) {
-            if (announce) reportFeedback(FeedbackEvent.FeedbackType.WARNING, "当前无网络，请联网后刷新余额。")
+            if (announce) {
+                RecentDiagnostics.record(DiagnosticEvent.REFRESH_OFFLINE)
+                reportFeedback(FeedbackEvent.FeedbackType.WARNING, "当前无网络，请联网后刷新余额。")
+            }
             return
         }
         if (!current.isComplete() && current.hasAccount() && !store.requiresReauthentication()) {
@@ -545,6 +563,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun rejectOfflineCommand(): Boolean {
         if (!controlOffline()) return false
         val closing = _snapshot.value?.hasCachedOrder == true || !store.loadOrderNo().isNullOrBlank()
+        RecentDiagnostics.record(if (closing) DiagnosticEvent.CLOSE_OFFLINE else DiagnosticEvent.OPEN_OFFLINE)
         val message = HotWaterUiText.offlineCommand(closing)
         _statusMessage.value = message
         _snapshot.value = _snapshot.value?.copy(statusLabel = message)
@@ -792,6 +811,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val code = device.macAddress
         if (_busy.value || _nearbyPairState.value.loading) return
         if (controlOffline()) {
+            RecentDiagnostics.record(DiagnosticEvent.PAIR_OFFLINE)
             _nearbyPairState.value = NearbyPairState(message = "蓝牙已发现设备，请联网后再绑定。")
             return
         }
@@ -993,6 +1013,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelQzxyLogin() {
+        widgetShortcut.value = null
         invalidateLoginRequest()
     }
 
@@ -1131,6 +1152,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _qzxyLoginState.value = QzxyLoginState(loading = true)
         _statusMessage.value = "正在登录趣智校园并获取账号配置..."
         val loginJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val loginTimer = RecentDiagnostics.begin(
+                if (method == QzxyLoginMethod.SMS) DiagnosticStage.SMS_LOGIN else DiagnosticStage.LOGIN
+            )
             var shouldRefresh = false
             try {
                 previousOperation?.join()
@@ -1169,11 +1193,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _statusMessage.value = message
                 _feedbackEvent.value = FeedbackEvent(FeedbackEvent.FeedbackType.SUCCESS, message)
                 _qzxyLoginState.value = QzxyLoginState(success = true, message = message)
+                loginTimer.finish(DiagnosticResult.OK)
                 shouldRefresh = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 if (generation != qzxyLoginGeneration) return@launch
+                loginTimer.finish(DiagnosticResult.failure(error))
                 val message = HotWaterUiText.summarizeError(error)
                 _statusMessage.value = message
                 _feedbackEvent.value = FeedbackEvent(FeedbackEvent.FeedbackType.ERROR, message)
@@ -1449,6 +1475,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _config.value = expiredConfig
         _snapshot.value = buildPlaceholderSnapshot(expiredConfig)
         _credentialExpired.value = true
+        HotWaterWidgetUi.updateAllWidgets(getApplication())
         _statusMessage.value = CREDENTIAL_EXPIRED_MESSAGE
         _qzxyLoginState.value = QzxyLoginState(message = CREDENTIAL_EXPIRED_MESSAGE)
         _feedbackEvent.value = FeedbackEvent(

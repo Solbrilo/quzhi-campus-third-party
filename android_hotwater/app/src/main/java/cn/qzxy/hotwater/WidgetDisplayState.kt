@@ -7,7 +7,18 @@ internal data class WidgetDisplayState(
     val ready: Boolean,
     val balance: String,
     val indicator: DeviceIndicator,
-)
+    val startedAtMillis: Long? = null,
+    val updated: String = "",
+    val notice: String = "",
+    val alias: String = "",
+) {
+    val status: String get() = when {
+        !ready -> "待配置"
+        busy -> "处理中"
+        opened && indicator == DeviceIndicator.OFFLINE -> "待确认"
+        else -> indicator.label
+    }
+}
 
 internal enum class DeviceIndicator(val label: String, val color: Int) {
     IDLE("设备空闲", 0xFF37A474.toInt()),

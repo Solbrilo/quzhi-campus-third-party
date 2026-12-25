@@ -58,7 +58,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.qzxy.hotwater.DiagnosticEvent
 import cn.qzxy.hotwater.MainViewModel
+import cn.qzxy.hotwater.RecentDiagnostics
 import cn.qzxy.hotwater.NearbyDevice
 import cn.qzxy.hotwater.NearbyPairState
 import cn.qzxy.hotwater.NearbyScanState
@@ -92,7 +94,11 @@ private fun NearbyDiscovery(
             val location = context.getSystemService(LocationManager::class.java)
             val enabled = runCatching { location?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true ||
                 location?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true }.getOrDefault(false)
-            if (!enabled) { accessMessage = "此 Android 版本扫描需要开启系统位置信息，也可以扫码配对"; return }
+            if (!enabled) {
+                RecentDiagnostics.record(DiagnosticEvent.LOCATION_OFF)
+                accessMessage = "此 Android 版本扫描需要开启系统位置信息，也可以扫码配对"
+                return
+            }
         }
         accessMessage = ""
         viewModel.startNearbyScan(owner)
@@ -100,7 +106,10 @@ private fun NearbyDiscovery(
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (permissions.all { result[it] == true || ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) {
             startGranted()
-        } else accessMessage = "请允许附近设备权限；也可以扫码配对，或在系统设置中授权"
+        } else {
+            RecentDiagnostics.record(DiagnosticEvent.BT_PERMISSION)
+            accessMessage = "请允许附近设备权限；也可以扫码配对，或在系统设置中授权"
+        }
     }
     val scanAction: () -> Unit = {
         if (permissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) startGranted()
@@ -186,22 +195,29 @@ fun NearbyDevicePickerDialog(viewModel: MainViewModel, currentSnCode: String, on
     Dialog(onDismissRequest = ::dismiss) {
         NearbyDiscovery(viewModel, active = true) { devices, scan, pair, busy, refresh, settings ->
             LaunchedEffect(pair.success) { if (pair.success) dismiss() }
-            Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).glassMaterial(GlassMaterial.Overlay, 28.dp).padding(18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("切换设备", color = LocalGlassTokens.current.textPrimary, fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    GlassPressable(onClick = ::dismiss, material = GlassMaterial.EmbeddedControl,
-                        modifier = Modifier.size(48.dp), cornerRadius = 24.dp) {
-                        Icon(Icons.Outlined.Close, "关闭设备列表", tint = LocalGlassTokens.current.textSecondary)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    FavoriteHeaters(viewModel, currentSnCode, !busy, ::dismiss)
-                    NearbyDeviceListCard(devices, scan, pair, currentSnCode, !busy, refresh, settings, viewModel::pairNearbyDevice,
-                        onScanQrCode = { dismiss(); onScanQrCode() })
-                }
+            DevicePickerContent(::dismiss) {
+                FavoriteHeaters(viewModel, currentSnCode, !busy, ::dismiss)
+                NearbyDeviceListCard(devices, scan, pair, currentSnCode, !busy, refresh, settings, viewModel::pairNearbyDevice,
+                    onScanQrCode = { dismiss(); onScanQrCode() })
             }
+        }
+    }
+}
+
+@Composable
+internal fun DevicePickerContent(dismiss: () -> Unit, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).glassMaterial(GlassMaterial.Overlay, 28.dp).padding(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("切换设备", color = LocalGlassTokens.current.textPrimary, fontSize = 22.sp,
+                fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            GlassPressable(onClick = dismiss, material = GlassMaterial.EmbeddedControl,
+                modifier = Modifier.size(48.dp), cornerRadius = 24.dp) {
+                Icon(Icons.Outlined.Close, "关闭设备列表", tint = LocalGlassTokens.current.textSecondary)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            content()
         }
     }
 }

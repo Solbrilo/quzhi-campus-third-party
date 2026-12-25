@@ -28,6 +28,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.withFrameNanos
 import cn.qzxy.hotwater.DigitWheel
 import cn.qzxy.hotwater.designsystem.motion.LocalPageActivity
@@ -146,21 +147,29 @@ private fun ReceiptBadge(visible: Boolean, motion: Boolean, close: CloseBalance?
 @Composable
 private fun RollingDigit(target: Int, place: Int, waiting: Boolean, style: TextStyle) {
     var phase by remember { mutableFloatStateOf(target.toFloat()) }
+    var lastSpinFrame by remember { mutableLongStateOf(0L) }
     val wheel = remember(place) { DigitWheel(place) }
     LaunchedEffect(waiting, target) {
-        val start = withFrameNanos { it }
         val from = phase
         if (waiting) {
+            val start = withFrameNanos { it }
+            lastSpinFrame = start
+            wheel.spin(from, 0f)
             while (true) {
-                val seconds = (withFrameNanos { it } - start) / 1_000_000_000f
-                phase = wheel.spin(from, seconds)
+                lastSpinFrame = withFrameNanos { it }
+                phase = wheel.spin(from, (lastSpinFrame - start) / 1_000_000_000f)
             }
-        } else if (from != target.toFloat()) {
+        } else if (lastSpinFrame != 0L) {
+            // Continue from the last rendered frame, even when it happened to show the target.
+            val start = lastSpinFrame
             val stop = wheel.stop(from, target)
             do {
                 val seconds = (withFrameNanos { it } - start) / 1_000_000_000f
                 phase = stop.position(seconds)
             } while (seconds < stop.duration)
+            lastSpinFrame = 0L
+            phase = target.toFloat()
+        } else {
             phase = target.toFloat()
         }
     }

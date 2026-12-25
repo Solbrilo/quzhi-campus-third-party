@@ -39,10 +39,22 @@ class NearbyDeviceScanner(
         stop()
         try {
             val adapter = manager?.adapter
-            if (adapter == null) { onError("此设备不支持蓝牙，可使用扫码配对"); return }
-            if (!adapter.isEnabled) { onError("请开启手机蓝牙后重新扫描，或使用扫码配对"); return }
+            if (adapter == null) {
+                RecentDiagnostics.record(DiagnosticEvent.BT_UNAVAILABLE)
+                onError("此设备不支持蓝牙，可使用扫码配对")
+                return
+            }
+            if (!adapter.isEnabled) {
+                RecentDiagnostics.record(DiagnosticEvent.BT_OFF)
+                onError("请开启手机蓝牙后重新扫描，或使用扫码配对")
+                return
+            }
             val ble = adapter.bluetoothLeScanner
-            if (ble == null) { onError("蓝牙扫描暂不可用，请重试或使用扫码配对"); return }
+            if (ble == null) {
+                RecentDiagnostics.record(DiagnosticEvent.BT_UNAVAILABLE)
+                onError("蓝牙扫描暂不可用，请重试或使用扫码配对")
+                return
+            }
             scanner = ble
             val sessionCallback = object : ScanCallback() {
                 override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -56,6 +68,7 @@ class NearbyDeviceScanner(
                             }
                         } catch (_: SecurityException) {
                             stop()
+                            RecentDiagnostics.record(DiagnosticEvent.BT_PERMISSION)
                             onError("附近设备权限已关闭，请授权后重试")
                         }
                     }
@@ -77,6 +90,7 @@ class NearbyDeviceScanner(
             }.also { handler.postDelayed(it, 8_000L) }
         } catch (_: SecurityException) {
             stop()
+            RecentDiagnostics.record(DiagnosticEvent.BT_PERMISSION)
             onError("请允许附近设备权限后重试")
         } catch (_: IllegalStateException) {
             stop()

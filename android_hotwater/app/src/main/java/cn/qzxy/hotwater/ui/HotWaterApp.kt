@@ -98,6 +98,7 @@ import cn.qzxy.hotwater.accountRequestKey
 import cn.qzxy.hotwater.hasAccount
 import cn.qzxy.hotwater.messageAccountKey
 import cn.qzxy.hotwater.MainViewModel
+import cn.qzxy.hotwater.WidgetShortcut
 import cn.qzxy.hotwater.designsystem.component.GlassPressable
 import cn.qzxy.hotwater.designsystem.motion.performGlassHapticFeedback
 import cn.qzxy.hotwater.designsystem.theme.GlassMaterial
@@ -144,6 +145,7 @@ fun HotWaterApp(
     scannedSnCode: String?,
     onScannedSnCodeConsumed: () -> Unit,
     automaticPromptsEnabled: Boolean = true,
+    widgetShortcutsEnabled: Boolean = true,
 ) {
     val tokens = LocalGlassTokens.current
     val environment = LocalGlassEnvironment.current
@@ -235,7 +237,29 @@ fun HotWaterApp(
     val openBath: () -> Unit = {
         if (config.hasAccount() && !credentialsExpired) showBath = true else onOpenLogin()
     }
+    val openCode: () -> Unit = {
+        viewModel.loadUseCode(true)
+        showCode = true
+    }
     val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
+    val shortcut by viewModel.widgetShortcut.collectAsStateWithLifecycle()
+    LaunchedEffect(shortcut, widgetShortcutsEnabled, lifecycleState) {
+        val destination = shortcut ?: return@LaunchedEffect
+        if (!widgetShortcutsEnabled || lifecycleState != Lifecycle.State.RESUMED) return@LaunchedEffect
+        if (!config.hasAccount() || credentialsExpired) {
+            // Keep the destination while the login screen is active. Back cancels it.
+            onOpenLogin()
+            return@LaunchedEffect
+        }
+        if (!viewModel.widgetShortcut.compareAndSet(destination, null)) return@LaunchedEffect
+        // Leave the settings sheet that launched the system widget picker.
+        tabNavigation.select(AppScreen.OPERATIONS.tabIndex, animated = false)
+        when (destination) {
+            WidgetShortcut.CODE -> openCode()
+            WidgetShortcut.BATH -> openBath()
+            WidgetShortcut.WALLET -> viewModel.openRecharge()
+        }
+    }
     LaunchedEffect(config.accountRequestKey(), credentialsExpired, codeMode, currentScreen, showBath, lifecycleState) {
         if (lifecycleState == androidx.lifecycle.Lifecycle.State.RESUMED && codeMode && !showBath && currentScreen == AppScreen.OPERATIONS && config.hasAccount() && !credentialsExpired) {
             while (true) {
@@ -589,7 +613,7 @@ fun HotWaterApp(
                             bath = if (bathShortcut && config.hasAccount() && !credentialsExpired) bath else null,
                             codeMode = codeMode,
                             onModeChange = viewModel::setUseCodeMode,
-                            onOpenCode = { viewModel.loadUseCode(true); showCode = true },
+                            onOpenCode = openCode,
                             onRefreshBath = viewModel::refreshSelectedBathRoom,
                             onOpenBath = openBath,
                             onReceipt = { receipt = it },
@@ -630,6 +654,8 @@ fun HotWaterApp(
                             onLogin = onOpenLogin,
                             active = currentScreen == AppScreen.RECORDS &&
                                 !credentialsExpired && !configRequestPending,
+                            loadPrice = { viewModel.billWaterPrice(config.projectId) },
+                            savePrice = { viewModel.saveBillWaterPrice(config.projectId, it) },
                             onLoad = viewModel::loadServerBills,
                         )
                         AppScreen.SETTINGS -> MorePage(
@@ -1016,7 +1042,7 @@ internal fun AppHeader(
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier.background(connectionStatusColor.copy(alpha = .13f), CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 5.dp).semantics(mergeDescendants = true) {
+                    .padding(horizontal = 10.dp, vertical = 4.dp).semantics(mergeDescendants = true) {
                     contentDescription = connectionStatus.label
                     stateDescription = connectionStatus.accessibilityDescription
                 },
@@ -1033,6 +1059,7 @@ internal fun AppHeader(
                     text = connectionStatus.label,
                     color = connectionStatusColor,
                     fontSize = 13.sp,
+                    lineHeight = 16.sp,
                     fontWeight = FontWeight.Medium,
                 )
             }

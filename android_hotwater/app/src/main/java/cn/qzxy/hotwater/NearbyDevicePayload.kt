@@ -37,6 +37,7 @@ internal object NearbyDevicePayload {
         QzxyLoginProtocol.requireSuccessfulResponse(payload)
         val data = payload.optJSONObject("data") ?: throw IOException("未找到这台热水器，请重新扫描")
         if (data.optBoolean("isBle") || data.optInt("isBle", 0) == 1) {
+            RecentDiagnostics.record(DiagnosticEvent.PAIR_BLE_ONLY)
             throw IOException("此水表需要蓝牙直连开关阀，请使用趣智校园操作")
         }
         // Never infer a control code from a radio address after an unsuccessful or incomplete lookup.

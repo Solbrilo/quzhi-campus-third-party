@@ -18,6 +18,38 @@ class WidgetStateInstrumentedTest {
             super.getSharedPreferences("widget_regression_" + name, mode)
     }
 
+    @Test fun useCodeWidgetsExposeOnlyTheExpectedShortcuts() {
+        instrumentation.runOnMainSync {
+            for (layout in listOf(R.layout.widget_code_mini, R.layout.widget_code_duo, R.layout.widget_code_wallet)) {
+                val view = UseCodeWidgetProvider.views(context, layout, "26.80").apply(context, FrameLayout(context))
+                assertTrue(view.findViewById<android.view.View>(R.id.widget_view_code).hasOnClickListeners())
+                assertEquals(layout != R.layout.widget_code_mini,
+                    view.findViewById<android.view.View>(R.id.widget_view_bath)?.hasOnClickListeners() == true)
+                assertEquals(layout == R.layout.widget_code_wallet,
+                    view.findViewById<android.view.View>(R.id.widget_view_wallet)?.hasOnClickListeners() == true)
+                if (layout == R.layout.widget_code_wallet) {
+                    val amount = view.findViewById<TextView>(R.id.widget_code_amount)
+                    assertEquals("¥ 26.80", amount.text.toString())
+                    UseCodeWidgetProvider.views(context, layout, null).reapply(context, view)
+                    assertEquals(context.getString(R.string.widget_code_unknown), amount.text.toString())
+                }
+            }
+        }
+    }
+
+    @Test fun useCodeShortcutsRequireThePrivateActivityAliasAndIgnoreHistory() {
+        val intent = android.content.Intent("CODE").setClass(context, MainActivity::class.java)
+        assertNull(WidgetShortcut.from(context, intent))
+        intent.setClassName(context, "cn.qzxy.hotwater.WidgetShortcutActivity")
+        assertFalse(context.packageManager.getActivityInfo(intent.component!!, 0).exported)
+        WidgetShortcut.entries.forEach {
+            intent.action = it.name
+            assertEquals(it, WidgetShortcut.from(context, intent))
+        }
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        assertNull(WidgetShortcut.from(context, intent))
+    }
+
     @Test fun largerWidgetsKeepStatusAtTopLeftAndActionsAtBottom() {
         val manager = AppWidgetManager.getInstance(context)
         val density = context.resources.displayMetrics.density
@@ -157,6 +189,25 @@ class WidgetStateInstrumentedTest {
         } finally { store.clearAll() }
     }
 
+    @Test fun confirmedUsageShowsTimerAndEmphasizesCloseWithoutMovingTheActions() {
+        instrumentation.runOnMainSync {
+            val state = WidgetDisplayState(true, false, true, "26.80", DeviceIndicator.USING,
+                startedAtMillis = System.currentTimeMillis() - 60_000L, alias = "四楼浴室")
+            fun views(display: WidgetDisplayState) = HotWaterWidgetUi.actionRemoteViews(context, 0, display,
+                HotWaterWidgetUi.WidgetLayoutSize.TALL, android.util.SizeF(364f, 176f))
+            val view = views(state).apply(context, FrameLayout(context))
+            val timer = view.findViewById<android.widget.Chronometer>(R.id.widget_elapsed)
+            assertEquals(android.view.View.VISIBLE, timer.visibility)
+            assertTrue(view.findViewById<TextView>(R.id.widget_expanded_status).text.contains("四楼浴室"))
+            assertEquals(context.getColor(R.color.widget_action_text), view.findViewById<TextView>(R.id.widget_close_button).currentTextColor)
+            views(state.copy(indicator = DeviceIndicator.OFFLINE)).reapply(context, view)
+            assertEquals(android.view.View.GONE, timer.visibility)
+            assertTrue(view.findViewById<TextView>(R.id.widget_expanded_status).text.contains("待确认"))
+            views(state.copy(opened = false, indicator = DeviceIndicator.IDLE, startedAtMillis = null)).reapply(context, view)
+            assertEquals(context.getColor(R.color.widget_action_text), view.findViewById<TextView>(R.id.widget_open_button).currentTextColor)
+        }
+    }
+
     @Test fun smallSwitchKeepsLabelAndLedSeparateAndThumbRectangular() {
         val density = context.resources.displayMetrics.density
         instrumentation.runOnMainSync {
@@ -170,7 +221,14 @@ class WidgetStateInstrumentedTest {
                 view.layout(0, 0, w, h)
                 val text = view.findViewById<TextView>(R.id.widget_thumb_text_off_0)
                 val led = view.findViewById<android.view.View>(R.id.widget_led_off_0)
-                assertTrue("Label/LED collision at $width", text.right <= led.left)
+                if (height > 100) {
+                    assertEquals(android.view.View.GONE, led.visibility)
+                    assertEquals("主页", text.text.toString())
+                    assertTrue(view.findViewById<TextView>(R.id.widget_classic_balance).layout.getEllipsisCount(0) == 0)
+                } else {
+                    assertEquals("空闲", text.text.toString())
+                    assertTrue("Label/LED collision at $width", text.right <= led.left)
+                }
                 assertTrue("Thumb must stay wider than tall at $width", (text.parent as android.view.View).width > (text.parent as android.view.View).height)
                 if (height > 100) assertNotNull(view.findViewById<android.view.View>(R.id.widget_refresh_button))
                 else {

@@ -203,6 +203,7 @@ fun HotWaterRoot(
                     scannedSnCode = pendingConfigSnCode,
                     onScannedSnCodeConsumed = { pendingConfigSnCode = null },
                     automaticPromptsEnabled = !showUpdateFeatures,
+                    widgetShortcutsEnabled = rootScreen == RootScreen.MAIN && !onboardingRequired,
                 )
 
                 RootScreen.LOGIN -> LoginPage(

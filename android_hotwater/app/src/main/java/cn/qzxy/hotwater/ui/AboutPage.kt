@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -170,6 +171,7 @@ internal fun MorePage(
 ) {
     val pageStateHolder = rememberSaveableStateHolder()
     var showAbout by rememberSaveable { mutableStateOf(false) }
+    var showWidgets by rememberSaveable { mutableStateOf(false) }
     var showFeatures by rememberSaveable { mutableStateOf(false) }
     var showReleaseNotes by rememberSaveable { mutableStateOf(false) }
     var releaseNotesDialogSession by rememberSaveable { mutableStateOf(0) }
@@ -253,6 +255,7 @@ internal fun MorePage(
                             accountBusy = accountBusy,
                             onAccountAction = onAccountAction,
                             onOpenConfig = onOpenConfig,
+                            onWidgets = { showWidgets = true },
                             onAbout = { showAbout = true }, accountName = accountName, schoolName = schoolName,
                             onAccountSettings = onAccountSettings,
                             bathShortcut = bathShortcut, onBathShortcut = onBathShortcut, onOpenBath = onOpenBath,
@@ -284,6 +287,7 @@ internal fun MorePage(
             }
         }
     }
+    if (showWidgets) DesktopWidgetsSheet { showWidgets = false }
     if (showFeatures) UpdateHighlightsSheet { showFeatures = false }
     if (showReleaseNotes) {
         ReleaseNotesDialog(
@@ -373,6 +377,7 @@ private fun MoreOverviewPage(
     onAccountAction: () -> Unit,
     onOpenConfig: () -> Unit,
     onAbout: () -> Unit,
+    onWidgets: () -> Unit,
     accountName: String,
     schoolName: String,
     onAccountSettings: (Boolean) -> Unit,
@@ -429,6 +434,9 @@ private fun MoreOverviewPage(
                     colors = androidx.compose.material3.SwitchDefaults.colors(
                         checkedTrackColor = tokens.accentPrimary, checkedThumbColor = tokens.accentButtonText))
             }
+            MoreDivider()
+            MoreActionRow(MoreAction("桌面小组件", "预览并添加使用码、热水开关和余额组件", Icons.Outlined.Widgets,
+                onClick = onWidgets))
             MoreDivider()
             MoreActionRow(MoreAction("主题", themePalette.label, Icons.Outlined.Palette,
                 onClick = { onNavigate(MorePageDestination.THEME) }))
@@ -571,7 +579,7 @@ private fun AboutApplicationContent(checkResult: AppUpdateCheckResult?, checking
                     )
                 }
             }
-            MoreActionRow(MoreAction("查看新功能", "双模式、常用设备、关水结算与反馈日志", Icons.Outlined.AutoAwesome, onClick = onOpenFeatures))
+            MoreActionRow(MoreAction("查看新功能", "双模式、常用设备、关水结算与桌面小组件", Icons.Outlined.AutoAwesome, onClick = onOpenFeatures))
             GlassButton(
                 text = "检查更新",
                 onClick = onCheckForUpdate,
@@ -1101,7 +1109,7 @@ private fun FeedbackPage() {
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text("附带最近日志", color = tokens.textPrimary, fontSize = 15.sp)
-                Text("仅本次提交。含系统 API 级别和最近 15 分钟内最多 40 条操作及结果，不含账号、设备码或请求内容。",
+                Text("仅本次提交。含系统 API 级别及最近 15 分钟内最多 40 条操作的阶段、耗时和结果。不含账号、设备码或请求内容。",
                     color = tokens.textSecondary, fontSize = 12.sp)
             }
             androidx.compose.material3.Switch(
@@ -1513,7 +1521,7 @@ private fun PrivacyPolicyPage() {
         )
         PrivacyPolicyHeading(text = "信息收集与使用")
         Text(
-            text = "应用在你登录、导入配置、绑定设备或使用相关功能时处理必要信息，用于完成请求、恢复状态和展示结果。登录可使用密码或短信验证码，两者仅用于本次登录，不会长期保存。账单和校园消息从趣智校园服务器获取；应用进入前台会同步消息，并在本机保存未读与提醒状态，不用于广告或用户画像。",
+            text = "应用在你登录、导入配置、绑定设备或使用相关功能时处理必要信息，用于完成请求、恢复状态和展示结果。登录可使用密码或短信验证码，两者仅用于本次登录，不会长期保存。账单和校园消息从趣智校园服务器获取。自定义水价按学校保存在本机，仅用于估算用水量，不影响实际扣款。应用进入前台会同步消息，并在本机保存未读与提醒状态，不用于广告或用户画像。",
             color = tokens.textSecondary,
             fontSize = 14.sp,
             lineHeight = 22.sp,
@@ -1548,7 +1556,7 @@ private fun PrivacyPolicyPage() {
         Text("系统公告由项目网站提供，无需登录即可查看。主动提交公告回复时，会发送你选择的选项、填写的文字及该公告独立的匿名标识，用于去重和汇总；不会发送趣智校园账号、手机号或匿名活跃统计标识。请勿在回复中填写敏感信息。自定义背景图片仅保存在本机，不上传服务器。", color = tokens.textSecondary, fontSize = 14.sp, lineHeight = 22.sp)
         PrivacyPolicyHeading(text = "反馈与用户选择")
         Text(
-            text = "提交问题反馈时，默认发送你填写的邮箱、反馈内容、反馈类型、平台和应用版本。你可以单次选择附带系统 API 级别和本次运行最近 15 分钟内最多 40 条操作事件及相对时间，日志仅在内存中暂存。请勿在反馈中填写密码、Token、学号或其他不必要的敏感信息。你可以在设置页的“清空所有信息”入口移除应用在本机保存的配置、记录、消息已读状态、反馈、显示设置和引导状态；匿名统计标识会一并删除，再次打开应用时会重新生成匿名标识并继续统计，也可以通过 Android 系统设置清除应用数据。政策内容会在处理方式发生重要变化时更新。",
+            text = "提交问题反馈时，默认发送你填写的邮箱、反馈内容、反馈类型、平台和应用版本。你可以单次选择附带系统 API 级别和本次运行最近 15 分钟内最多 40 条操作记录，包括相对时间、操作阶段、耗时和结果（如网络超时、蓝牙权限不足）。日志仅在内存中暂存，不含账号、设备码、请求内容或原始报错。请勿在反馈中填写密码、Token、学号或其他不必要的敏感信息。你可以在设置页的“清空所有信息”入口移除应用在本机保存的配置、记录、消息已读状态、反馈、显示设置和引导状态；匿名统计标识会一并删除，再次打开应用时会重新生成匿名标识并继续统计，也可以通过 Android 系统设置清除应用数据。政策内容会在处理方式发生重要变化时更新。",
             color = tokens.textSecondary,
             fontSize = 14.sp,
             lineHeight = 22.sp,

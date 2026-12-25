@@ -9,6 +9,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeedbackClientTest {
+    @Test fun requestDiagnosticsContainOnlyStageResultAndDuration() {
+        RecentDiagnostics.clear()
+        val stage = DiagnosticStage.forPath("/order/tcpDevice/closeOrder/result/query")!!
+        assertNull(DiagnosticStage.forPath("/private/value"))
+        val timer = RecentDiagnostics.begin(stage)
+        timer.finish(DiagnosticResult.failure(java.net.UnknownHostException("private.example")))
+        RecentDiagnostics.begin(DiagnosticStage.WALLET).finish(DiagnosticResult.http(429))
+        val lines = RecentDiagnostics.snapshot(36).lines()
+        assertTrue(lines[1].matches(Regex("-[0-9]+s CLOSE_CHECK DNS [0-9]{1,5}ms")))
+        assertTrue(lines[2].matches(Regex("-[0-9]+s WALLET HTTP_429 [0-9]{1,5}ms")))
+        assertEquals(DiagnosticResult.TIMEOUT, DiagnosticResult.failure(java.net.SocketTimeoutException()))
+        assertEquals(DiagnosticResult.CONNECT, DiagnosticResult.failure(java.net.ConnectException()))
+        val delayed = RecentDiagnostics.begin(DiagnosticStage.CONSUME)
+        RecentDiagnostics.clear()
+        delayed.finish(DiagnosticResult.OK)
+        assertEquals("API 36", RecentDiagnostics.snapshot(36))
+    }
+
+    @Test fun detailedLogKeepsNewestCompleteEntriesWithinServerLimit() {
+        RecentDiagnostics.clear()
+        repeat(40) { RecentDiagnostics.begin(DiagnosticStage.CLOSE_CHECK).finish(DiagnosticResult.AUTH_EXPIRED) }
+        RecentDiagnostics.record(DiagnosticEvent.SETTLED)
+        val log = RecentDiagnostics.snapshot(36)
+        assertTrue(log.length <= 1200)
+        assertTrue(log.lines().size in 2..41)
+        assertTrue(log.endsWith(" SETTLED"))
+        assertTrue(log.lines().drop(1).dropLast(1).all {
+            it.matches(Regex("-[0-9]+s CLOSE_CHECK AUTH_EXPIRED [0-9]{1,5}ms"))
+        })
+        RecentDiagnostics.clear()
+    }
+
     @Test fun diagnosticsAreBoundedAndCleared() {
         RecentDiagnostics.clear()
         RecentDiagnostics.record(DiagnosticEvent.SCAN)

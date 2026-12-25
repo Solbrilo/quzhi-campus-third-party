@@ -1,0 +1,20 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="56dp"
+        android:layout_gravity="center" android:padding="5dp" android:orientation="horizontal"
+        android:background="@drawable/widget_switch_shell">
+        <TextView android:id="@+id/widget_view_code" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="match_parent"
+            android:background="@drawable/widget_switch_track_open" android:gravity="center"
+            android:text="@string/widget_code_label" android:textStyle="bold" android:maxLines="1"
+            android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp"
+            android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp"
+            android:textColor="@color/widget_action_text" />
+        <TextView android:id="@+id/widget_view_bath" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="match_parent" android:gravity="center"
+            android:text="@string/widget_code_bath" android:textStyle="bold" android:maxLines="1"
+            android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp"
+            android:autoSizeMaxTextSize="14sp" android:autoSizeStepGranularity="1sp"
+            android:textColor="@color/widget_control_ink" />
+    </LinearLayout>
+</FrameLayout>

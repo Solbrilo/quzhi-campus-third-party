@@ -244,6 +244,46 @@ class BathStatusTest {
         }
     }
 
+    @Test fun restartRestoresRoomAndFloorIncludingExplicitAllFloors() = runBlocking {
+        var room: Int? = null
+        var floor: Int? = null
+        val remote = object : BathRemoteDataSource {
+            override suspend fun bathRooms(config: HotWaterConfig) = roomsPayload()
+            override suspend fun bathRank(config: HotWaterConfig, bathroomId: Int) = rankPayload()
+        }
+        fun restart() = BathController(
+            CoroutineScope(coroutineContext + Dispatchers.Unconfined), remote, onCredentialExpired = {},
+            preferredBathroomId = { room }, onBathroomSelected = { room = it },
+            preferredFloor = { floor }, onFloorSelected = { floor = it },
+        ).also { it.load(config) }
+
+        val first = restart()
+        first.select(config, 589)
+        first.selectFloor(4)
+        val reopened = restart()
+        assertEquals(589, reopened.state.value.selectedBathroomId)
+        assertEquals(4, reopened.state.value.selectedFloor)
+        reopened.selectFloor(null)
+        val all = restart()
+        assertEquals(589, all.state.value.selectedBathroomId)
+        assertNull(all.state.value.selectedFloor)
+    }
+
+    @Test fun changingAccountReloadsFloorFromTheNewAccount() = runBlocking {
+        var floor: Int? = 4
+        val remote = object : BathRemoteDataSource {
+            override suspend fun bathRooms(config: HotWaterConfig) = roomsPayload()
+            override suspend fun bathRank(config: HotWaterConfig, bathroomId: Int) = rankPayload()
+        }
+        val controller = BathController(this, remote, onCredentialExpired = {},
+            preferredFloor = { floor }, onFloorSelected = { floor = it })
+        controller.bind(config)
+        assertEquals(4, controller.state.value.selectedFloor)
+        floor = null
+        controller.bind(config.copy(accountId = 104))
+        assertNull(controller.state.value.selectedFloor)
+    }
+
     @Test fun rememberedFloorMissingInNewBuildingFallsBackToAllFloors() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         var saved: Int? = 9

@@ -1,0 +1,20 @@
+<resources>
+    <color name="widget_surface_top">#FCFFFFFF</color>
+    <color name="widget_surface_bottom">#F4EAF2FF</color>
+    <color name="widget_edge">#E6FFFFFF</color>
+    <color name="widget_ink">#11213B</color>
+    <color name="widget_muted">#606D86</color>
+    <color name="widget_control">#D9E9FF</color>
+    <color name="widget_control_ink">#23457D</color>
+    <color name="widget_active_start">#4373BD</color>
+    <color name="widget_active_end">#365FA6</color>
+    <color name="widget_stop_start">#BA4D39</color>
+    <color name="widget_stop_end">#AB422F</color>
+    <color name="widget_action_text">#F7FAFF</color>
+    <color name="widget_thumb">#F4F8FF</color>
+    <color name="widget_idle">#16724F</color>
+    <color name="widget_using">#3A67B3</color>
+    <color name="widget_offline">#B84B36</color>
+    <color name="widget_occupied">#8A5200</color>
+    <color name="widget_busy">#606D86</color>
+</resources>
