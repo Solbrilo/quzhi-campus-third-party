@@ -1,5 +1,5 @@
 import { PaletteColors } from '../common/Theme'
-import { Hsv } from '../common/ColorWheel'
+import { Hsv, WHEEL_CENTER, WHEEL_RADIUS } from '../common/ColorWheel'
 
 const SWATCHES: string[] = ['#F0F4F8', '#15232D', '#EAF1E8', '#3674AE', '#2C7762', '#9B4729', '#70529D']
 
@@ -36,37 +36,31 @@ export struct ColorEditor {
     this.changed(this.text)
   }
 
-  private pick(x: number, y: number): void {
-    const dx = x - 98
-    const dy = y - 98
-    this.hsv.hue = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360
-    this.hsv.saturation = Math.min(1, Math.sqrt(dx * dx + dy * dy) / 98)
+  private pick(event: GestureEvent): void {
+    const finger = event.fingerList[0]
+    if (!finger) return
+    this.hsv.pick(finger.localX, finger.localY)
     this.publish()
   }
 
   @Builder
   private Wheel() {
-    Stack() {
-      Column().width(196).height(196).sweepGradient({ center: ['50%', '50%'], colors: [
-        ['#FF0000', 0], ['#FFFF00', 1 / 6], ['#00FF00', 2 / 6], ['#00FFFF', 0.5],
-        ['#0000FF', 4 / 6], ['#FF00FF', 5 / 6], ['#FF0000', 1]
-      ] }).borderRadius(98).clip(true)
-      Column().width(196).height(196).borderRadius(98)
-        .radialGradient({ center: ['50%', '50%'], radius: 98, colors: [['#FFFFFFFF', 0], ['#00FFFFFF', 1]] })
-      Circle().width(196).height(196).fill(Color.Black).opacity(1 - this.hsv.brightness)
-      Circle().width(18).height(18).fill(this.value).stroke(Color.White).strokeWidth(2)
-        .shadow({ radius: 4, color: '#88000000' })
-        .translate({ x: 98 * this.hsv.saturation * Math.cos(this.hsv.hue * Math.PI / 180),
-          y: 98 * this.hsv.saturation * Math.sin(this.hsv.hue * Math.PI / 180) })
-    }.width(196).height(196).alignSelf(ItemAlign.Center)
+    Stack({ alignContent: Alignment.Center }) {
+      // Full-brightness HSV disk, red at 3 o'clock, hue clockwise, saturation = distance / radius.
+      Image($r('app.media.hsv_wheel')).width(WHEEL_RADIUS * 2).height(WHEEL_RADIUS * 2)
+        .objectFit(ImageFit.Fill).draggable(false).hitTestBehavior(HitTestMode.None)
+      Stack({ alignContent: Alignment.Center }) {
+        Column().width(21).height(21).borderRadius(11).backgroundColor('#55000000')
+        Column().width(18).height(18).borderRadius(9).backgroundColor(this.hsv.hex())
+          .border({ width: 2, color: Color.White, radius: 9 })
+      }.translate({ x: this.hsv.offsetX(), y: this.hsv.offsetY() })
+      .hitTestBehavior(HitTestMode.None)
+    }.width(WHEEL_CENTER * 2).height(WHEEL_CENTER * 2).alignSelf(ItemAlign.Center)
     .accessibilityText('色轮，环绕选择色相，向中心减小饱和度')
     .priorityGesture(GestureGroup(GestureMode.Exclusive,
-      PanGesture({ distance: 1 }).onActionUpdate((e: GestureEvent) => {
-        if (e.fingerList.length) this.pick(e.fingerList[0].localX, e.fingerList[0].localY)
-      }),
-      TapGesture().onAction((e: GestureEvent) => {
-        if (e.fingerList.length) this.pick(e.fingerList[0].localX, e.fingerList[0].localY)
-      })
+      PanGesture({ distance: 1 }).onActionStart((e: GestureEvent) => this.pick(e))
+        .onActionUpdate((e: GestureEvent) => this.pick(e)),
+      TapGesture().onAction((e: GestureEvent) => this.pick(e))
     ))
   }
 
@@ -84,7 +78,8 @@ export struct ColorEditor {
           Row({ space: 10 }) {
             ForEach(SWATCHES, (color: string) => {
               Button({ type: ButtonType.Circle }) {
-                Circle().width(27).height(27).fill(color).stroke('#552F3740').strokeWidth(1)
+                Column().width(27).height(27).borderRadius(14).backgroundColor(color)
+                  .border({ width: 1, color: '#552F3740', radius: 14 })
               }.width(40).height(40).backgroundColor(Color.Transparent).accessibilityText(this.label + ' ' + color)
               .border({ width: 2, radius: 20, color: color === this.value ? this.colors.accent : Color.Transparent })
               .onClick(() => this.changed(color))

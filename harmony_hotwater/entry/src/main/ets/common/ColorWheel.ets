@@ -1,5 +1,8 @@
 import { colorChannels, rgbHex } from './Theme'
 
+export const WHEEL_RADIUS: number = 98
+export const WHEEL_CENTER: number = WHEEL_RADIUS + 11 // Leave room for the handle at full saturation.
+
 export class Hsv {
   hue: number = 0
   saturation: number = 0
@@ -15,6 +18,22 @@ export class Hsv {
     const sector = max === c[0] ? (c[1] - c[2]) / delta :
       max === c[1] ? 2 + (c[2] - c[0]) / delta : 4 + (c[0] - c[1]) / delta
     this.hue = (sector * 60 + 360) % 360
+  }
+
+  pick(x: number, y: number): void {
+    const dx = x - WHEEL_CENTER
+    const dy = y - WHEEL_CENTER
+    const distance = Math.sqrt(dx * dx + dy * dy)
+    if (distance > 0) this.hue = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360
+    this.saturation = Math.min(1, distance / WHEEL_RADIUS)
+  }
+
+  offsetX(): number {
+    return WHEEL_RADIUS * this.saturation * Math.cos(this.hue * Math.PI / 180)
+  }
+
+  offsetY(): number {
+    return WHEEL_RADIUS * this.saturation * Math.sin(this.hue * Math.PI / 180)
   }
 
   hex(value: number = this.brightness): string {

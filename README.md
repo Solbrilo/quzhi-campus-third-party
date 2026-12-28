@@ -4,7 +4,7 @@
 
 [下载安装包](https://gitee.com/Solbrilo/quzhi-campus-third-party/releases) · [项目介绍](https://nebularive.top/project-qzxy-hotwater.php) · [Gitee 仓库](https://gitee.com/Solbrilo/quzhi-campus-third-party) · [GitHub 镜像](https://github.com/Solbrilo/quzhi-campus-third-party)
 
-**当前源码版本**为 Android 4.1.4（33）和 HarmonyOS NEXT 4.1.4（4001004）。两个平台独立发布，可下载的版本和安装包以 [Gitee Releases](https://gitee.com/Solbrilo/quzhi-campus-third-party/releases) 为准。
+**当前源码版本**为 Android 4.1.4（33）和 HarmonyOS NEXT 4.1.5（4001005）。两个平台独立发布，可下载的版本和安装包以 [Gitee Releases](https://gitee.com/Solbrilo/quzhi-campus-third-party/releases) 为准。
 
 ## 第一次使用
 

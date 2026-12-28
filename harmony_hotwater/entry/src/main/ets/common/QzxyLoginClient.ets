@@ -1,6 +1,7 @@
 import { RecentDiagnostics } from './RecentDiagnostics'
+import { BusinessError } from '@kit.BasicServicesKit'
 import http from '@ohos.net.http'
-import { buffer } from '@kit.ArkTS'
+import { util } from '@kit.ArkTS'
 import { cryptoFramework } from '@kit.CryptoArchitectureKit'
 import { HotWaterConfig } from './HotWaterModels'
 
@@ -11,7 +12,6 @@ const READ_TIMEOUT_MS: number = 10000
 
 interface LoginHeaders {
   Accept: string
-  'Accept-Encoding': string
   'Content-Type': string
   'User-Agent': string
 }
@@ -60,6 +60,18 @@ export class QzxyAuthResult {
 }
 
 export class QzxyLoginClient {
+  static async bounded<T>(work: Promise<T>, timeout: number, message: string): Promise<T> {
+    let timer: number = -1
+    const limit = new Promise<T>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), timeout)
+    })
+    try {
+      return await Promise.race([work, limit])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   async login(
     telephone: string,
     password: string,
@@ -73,14 +85,21 @@ export class QzxyLoginClient {
 
     const body = QzxyLoginClient.buildRequestBody(normalizedTelephone, password, phoneSystem, version)
     const response = await this.request(body)
-    return QzxyLoginClient.parseResponse(response.statusCode, response.body)
+    return QzxyLoginClient.parseResponse(response.statusCode, response.body, normalizedTelephone)
+  }
+
+  private static utf8Digest(input: string): Uint8Array {
+    const md = cryptoFramework.createMd('MD5')
+    // The encoder already returns the exact view. Reapplying a pooled Buffer's offset can exceed its bounds.
+    if (input.length > 0) {
+      const bytes = new util.TextEncoder('utf-8').encodeInto(input)
+      md.updateSync({ data: bytes })
+    }
+    return md.digestSync().data
   }
 
   static md5Hex(input: string): string {
-    const md = cryptoFramework.createMd('MD5')
-    const bytes = buffer.from(input, 'utf-8')
-    md.updateSync({ data: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length) })
-    return buffer.from(md.digestSync().data).toString('hex')
+    return QzxyLoginClient.digestHex(QzxyLoginClient.utf8Digest(input))
   }
 
   static smsSecret(phone: string): string {
@@ -95,8 +114,8 @@ export class QzxyLoginClient {
     const response = await this.request('', '/user/verification/code/get?telephone=' + phone +
       '&secret=' + secret + '&typeId=3&platform=1')
     const payload = QzxyLoginClient.parseObject(response.body, '验证码发送失败')
-    if (response.statusCode !== 200 || payload['success'] !== true || Number(payload['errorCode'] ?? 0) !== 0) {
-      throw new Error('验证码发送失败，请稍后再试')
+    if (response.statusCode < 200 || response.statusCode >= 300 || !QzxyLoginClient.isSuccessful(payload)) {
+      throw new Error(QzxyLoginClient.failureMessage(payload, '验证码发送失败，请稍后再试'))
     }
   }
 
@@ -110,26 +129,24 @@ export class QzxyLoginClient {
   }
 
   static encodePassword(password: string): string {
-    // Charles capture 3.chls shows the official client sends the uppercase MD5 tail.
-    const md = cryptoFramework.createMd('MD5')
-    const encoded = buffer.from(password, 'utf-8')
-    const bytes = new Uint8Array(encoded.buffer, encoded.byteOffset, encoded.length)
-    md.updateSync({ data: bytes })
-    const digest = md.digestSync().data
-    return QzxyLoginClient.formatPasswordDigest(digest)
+    return QzxyLoginClient.formatPasswordDigest(QzxyLoginClient.utf8Digest(password))
   }
 
   static formatPasswordDigest(digest: Uint8Array): string {
+    return QzxyLoginClient.digestHex(digest).slice(-10).toUpperCase()
+  }
+
+  private static digestHex(digest: Uint8Array): string {
     if (digest.length !== 16) {
-      throw new Error('无法生成趣智校园登录密码摘要。')
+      throw new Error('无法生成趣智校园请求摘要。')
     }
-    const alphabet = '0123456789ABCDEF'
+    const alphabet = '0123456789abcdef'
     let hex = ''
     for (let index = 0; index < digest.length; index++) {
       const value = digest[index]
       hex += alphabet.charAt(value >> 4) + alphabet.charAt(value & 0x0F)
     }
-    return hex.substring(hex.length - 10)
+    return hex
   }
 
   static buildRequestBody(
@@ -167,11 +184,7 @@ export class QzxyLoginClient {
     if (statusCode < 200 || statusCode >= 300) {
       throw new Error(QzxyLoginClient.failureMessage(payload, `趣智校园登录请求失败 (HTTP ${statusCode})。`))
     }
-    const success = payload['success'] === true
-    const rawErrorCode = payload['errorCode']
-    const hasErrorCode = rawErrorCode !== undefined && rawErrorCode !== null
-    const errorCode = Number(rawErrorCode)
-    if (!success || (hasErrorCode && (!Number.isFinite(errorCode) || errorCode !== 0))) {
+    if (!QzxyLoginClient.isSuccessful(payload)) {
       throw new Error(QzxyLoginClient.failureMessage(payload, '趣智校园账号或密码错误，或登录已被拒绝。'))
     }
 
@@ -182,7 +195,8 @@ export class QzxyLoginClient {
     result.auth.userId = QzxyLoginClient.readPositiveNumber(data, 'userId')
     result.auth.accountId = QzxyLoginClient.readPositiveNumber(userAccount, 'accountId')
     result.auth.loginCode = QzxyLoginClient.readText(data, 'loginCode')
-    result.auth.telephone = QzxyLoginClient.readText(data, 'telephone') || requested
+    result.auth.telephone = QzxyLoginClient.readText(data, 'telephone') ||
+      (/^1[3-9][0-9]{9}$/.test(requested) ? requested : '')
     result.phoneSystem = QzxyLoginClient.readText(data, 'phoneSystem')
     result.version = QzxyLoginClient.readText(data, 'version')
     if (result.auth.projectId <= 0 || result.auth.userId <= 0 || result.auth.accountId <= 0 ||
@@ -197,11 +211,10 @@ export class QzxyLoginClient {
     try {
       const headers: LoginHeaders = {
         Accept: 'application/json, text/plain, */*',
-        'Accept-Encoding': 'deflate, gzip, br',
         'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-        'User-Agent': 'libcurl-agent/1.0'
+        'User-Agent': 'Mozilla/5.0 (Linux; HarmonyOS) AppleWebKit/537.36 Mobile'
       }
-      const response = await RecentDiagnostics.trackHttp(client.request(BASE_URL + endpoint, {
+      const request = client.request(BASE_URL + endpoint, {
         method: body ? http.RequestMethod.POST : http.RequestMethod.GET,
         extraData: body || undefined,
         usingCache: false,
@@ -210,17 +223,31 @@ export class QzxyLoginClient {
         connectTimeout: CONNECT_TIMEOUT_MS,
         readTimeout: READ_TIMEOUT_MS,
         header: headers
-      }))
+      })
+      const response = await RecentDiagnostics.trackHttp(QzxyLoginClient.bounded(
+        request, 20000, '请求超时，请检查网络后重试'))
       const result = new LoginHttpResponse()
       result.statusCode = response.responseCode
       result.body = String(response.result)
       return result
     } catch (error) {
-      const detail = QzxyLoginClient.displayError(error)
-      throw new Error(detail.length > 0 ? `无法连接趣智校园：${detail}` : '无法连接趣智校园，请检查网络后重试。')
+      const code = Number((error as BusinessError).code)
+      if (code === 2300028 || QzxyLoginClient.displayError(error).includes('请求超时')) {
+        throw new Error('请求超时，请检查网络后重试')
+      }
+      const suffix = Number.isInteger(code) ? '（错误码 ' + code + '）' : ''
+      throw new Error('无法连接趣智校园，请检查网络后重试' + suffix)
     } finally {
       client.destroy()
     }
+  }
+
+  private static isSuccessful(payload: Record<string, Object>): boolean {
+    // Match Android JSONObject.optBoolean for both SMS and login responses.
+    const success = payload['success']
+    const code = payload['errorCode']
+    return (success === true || (typeof success === 'string' && success.toLowerCase() === 'true')) &&
+      (code === undefined || code === null || code === 0 || (typeof code === 'string' && /^0+$/.test(code.trim())))
   }
 
   private static parseObject(responseBody: string, errorMessage: string): Record<string, Object> {

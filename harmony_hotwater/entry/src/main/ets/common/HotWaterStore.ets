@@ -13,6 +13,14 @@ import { ConfigFlowBridge } from './ConfigFlowBridge'
 export const DEVICE_WORKFLOW_LOCK = ArkTSUtils.locks.AsyncLock.request('cn.qzxy.hotwater.device-workflow')
 const STORE_STATE_LOCK = ArkTSUtils.locks.AsyncLock.request('cn.qzxy.hotwater.store-state')
 
+// A background balance check may hold the device lock across several requests.
+// Bound the queue wait, never abandon a write once it has started.
+function accountLockOptions(): ArkTSUtils.locks.AsyncLockOptions<boolean> {
+  const options = new ArkTSUtils.locks.AsyncLockOptions<boolean>()
+  options.timeout = 8000
+  return options
+}
+
 export class HotWaterStore {
   private static readonly STORE_NAME: string = 'hotwater_store'
   private static readonly ORDER_RECOVERY_GRACE_MS: number = 12000
@@ -142,19 +150,19 @@ export class HotWaterStore {
 
   async applyQzxyLogin(
     config: HotWaterConfig,
-    expectedGeneration?: number
+    expectedGeneration: number,
+    current: () => boolean
   ): Promise<boolean> {
     // Advance before waiting for the store lock so an in-flight page
     // initialization cannot persist its pre-login snapshot afterwards.
     const configMutationGeneration = ConfigFlowBridge.markConfigMutationStarted()
-    const dataClearGeneration = expectedGeneration ?? ConfigFlowBridge.getDataClearGeneration()
+    const valid = (): boolean => current() && ConfigFlowBridge.isDataClearGenerationCurrent(expectedGeneration) &&
+      configMutationGeneration === ConfigFlowBridge.getConfigMutationGeneration()
     return await DEVICE_WORKFLOW_LOCK.lockAsync(async () => STORE_STATE_LOCK.lockAsync(async () => {
-      if (!ConfigFlowBridge.isDataClearGenerationCurrent(dataClearGeneration) ||
-        configMutationGeneration !== ConfigFlowBridge.getConfigMutationGeneration()) {
-        return false
-      }
+      if (!valid()) return false
       const store = await this.getStore()
       const identityChanged = await this.hasConfigIdentityChanged(store, config)
+      if (!valid()) return false
       await store.put('projectId', config.projectId)
       await store.put('userId', config.userId)
       await store.put('accountId', config.accountId)
@@ -172,30 +180,47 @@ export class HotWaterStore {
       }
       await store.flush()
       return true
-    }))
+    }, ArkTSUtils.locks.AsyncLockMode.EXCLUSIVE, accountLockOptions()),
+      ArkTSUtils.locks.AsyncLockMode.EXCLUSIVE, accountLockOptions())
   }
 
   async hasUnfinishedWater(includePending: boolean): Promise<boolean> {
-    if (await this.loadOrderNo() || await this.loadUsageSession()) return true
-    return (await this.loadPendingSettlements()).some((p: PendingSettlement) => includePending || !p.closeConfirmed)
+    const pending = await this.loadPendingSettlements()
+    return (includePending && pending.length > 0) ||
+      PendingSettlement.blocksLogout(await this.loadOrderNo(), await this.loadUsageSession(), pending)
   }
 
-  async logout(): Promise<boolean> {
+  async logout(confirmIdle: (config: HotWaterConfig) => Promise<boolean>): Promise<boolean> {
     const generation = ConfigFlowBridge.getDataClearGeneration()
-    return DEVICE_WORKFLOW_LOCK.lockAsync(async () => STORE_STATE_LOCK.lockAsync(async () => {
-      if (!ConfigFlowBridge.isDataClearGenerationCurrent(generation) || await this.hasUnfinishedWater(true)) {
-        return false
+    const mutation = ConfigFlowBridge.getConfigMutationGeneration()
+    const valid = (): boolean => ConfigFlowBridge.isDataClearGenerationCurrent(generation) &&
+      mutation === ConfigFlowBridge.getConfigMutationGeneration()
+    return DEVICE_WORKFLOW_LOCK.lockAsync(async () => {
+      if (!valid()) throw new Error('配置已更新')
+      if (await this.loadOrderNo() || await this.loadUsageSession()) return false
+      const pending = await this.loadPendingSettlements()
+      if (pending.some((p: PendingSettlement) => !p.closeConfirmed)) {
+        // Only recheck the device status. Never send a close command on logout.
+        const config = await this.loadConfig()
+        if (!config.isComplete() || !await confirmIdle(config) || !valid()) return false
+        for (const item of pending) {
+          if (!item.closeConfirmed) await this.markPendingCloseConfirmed(item.orderNo)
+        }
       }
-      const store = await this.getStore()
-      ConfigFlowBridge.markConfigMutationStarted()
-      await this.clearAccountRuntimeStateUnlocked(store)
-      for (const key of ['projectId', 'userId', 'accountId', 'telephone', 'loginCode', 'snCode',
-        'macAddress', 'phoneSystem', 'version', 'credentialExpired', 'consumptionRecords', 'option_mode']) {
-        await store.delete(key)
-      }
-      await store.flush()
-      return true
-    }))
+      return STORE_STATE_LOCK.lockAsync(async () => {
+        if (await this.hasUnfinishedWater(false)) return false
+        const store = await this.getStore()
+        if (!valid()) throw new Error('配置已更新')
+        ConfigFlowBridge.markConfigMutationStarted()
+        await this.clearAccountRuntimeStateUnlocked(store)
+        for (const key of ['projectId', 'userId', 'accountId', 'telephone', 'loginCode', 'snCode',
+          'macAddress', 'phoneSystem', 'version', 'credentialExpired', 'consumptionRecords', 'option_mode']) {
+          await store.delete(key)
+        }
+        await store.flush()
+        return true
+      }, ArkTSUtils.locks.AsyncLockMode.EXCLUSIVE, accountLockOptions())
+    }, ArkTSUtils.locks.AsyncLockMode.EXCLUSIVE, accountLockOptions())
   }
 
   async changeAccount(config: HotWaterConfig, phone: string, submit: () => Promise<void>): Promise<void> {

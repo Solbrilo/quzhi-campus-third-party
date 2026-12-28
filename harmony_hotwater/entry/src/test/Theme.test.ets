@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@ohos/hypium'
 import { Theme, PaletteColors, CUSTOM, COLORS, PALETTES } from '../main/ets/common/Theme'
-import { Hsv } from '../main/ets/common/ColorWheel'
+import { Hsv, WHEEL_CENTER, WHEEL_RADIUS } from '../main/ets/common/ColorWheel'
 
 export default function themeTest() {
   describe('theme', () => {
@@ -73,6 +73,31 @@ export default function themeTest() {
         expect(colors.background).assertEqual(bg)
         expect(colors.end === colors.background).assertEqual(i !== 4 && i !== 5)
       })
+    })
+
+    it('matchesClockwiseWheelStopsAndClampsOutsideDrags', 0, () => {
+      const color = new Hsv('#FFFFFF')
+      const stops = ['#FF0000', '#FFFF00', '#00FF00', '#00FFFF', '#0000FF', '#FF00FF']
+      stops.forEach((hex: string, i: number) => {
+        const angle = i * Math.PI / 3
+        color.pick(WHEEL_CENTER + 120 * Math.cos(angle), WHEEL_CENTER + 120 * Math.sin(angle))
+        expect(color.hex()).assertEqual(hex)
+        expect(Math.abs(color.offsetX() - WHEEL_RADIUS * Math.cos(angle)) < 0.001).assertTrue()
+        expect(Math.abs(color.offsetY() - WHEEL_RADIUS * Math.sin(angle)) < 0.001).assertTrue()
+      })
+    })
+
+    it('keepsHueAndSelectionWhenBrightnessIsZero', 0, () => {
+      const color = new Hsv('#000000')
+      color.pick(WHEEL_CENTER, WHEEL_CENTER - WHEEL_RADIUS / 2)
+      expect(color.hex()).assertEqual('#000000')
+      expect(color.hex(1)).assertEqual('#BF80FF')
+      expect(color.hue).assertEqual(270)
+      expect(color.saturation).assertEqual(0.5)
+      color.pick(WHEEL_CENTER, WHEEL_CENTER)
+      expect(color.hex(1)).assertEqual('#FFFFFF')
+      expect(color.hue).assertEqual(270)
+      expect(color.saturation).assertEqual(0)
     })
 
     it('roundTripsColorWheelAndHex', 0, () => {

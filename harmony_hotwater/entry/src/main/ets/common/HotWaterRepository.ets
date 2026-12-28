@@ -907,6 +907,10 @@ export class HotWaterRepository {
     return record
   }
 
+  async logout(): Promise<boolean> {
+    return this.store.logout((config: HotWaterConfig) => this.hasConfirmedNoActiveOrder(config))
+  }
+
   private async hasConfirmedNoActiveOrder(config: HotWaterConfig): Promise<boolean> {
     try {
       const statusText = await this.postForm('/order/tcpDevice/query/rateOrder/using', this.buildFormString(config))
@@ -1019,8 +1023,14 @@ export class HotWaterRepository {
       const options: http.HttpRequestOptions = {
         method: method,
         extraData: extraData,
+        usingCache: false,
         expectDataType: http.HttpDataType.STRING,
         header: headers
+      }
+      // Only tighten read-only queries. Keep command timeouts unchanged.
+      if (method === http.RequestMethod.GET || url.includes('/query')) {
+        options.connectTimeout = 10000
+        options.readTimeout = 15000
       }
       const response = await RecentDiagnostics.trackHttp(client.request(url, options))
       const responseText = String(response.result)

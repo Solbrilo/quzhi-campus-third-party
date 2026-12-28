@@ -1,6 +1,6 @@
 # 沐芳 HarmonyOS NEXT 应用
 
-沐芳是趣智校园的第三方客户端，使用 ArkTS、ArkUI、Network Kit 和 Scan Kit。当前源码版本为 `4.1.4 (4001004)`。工程的兼容 SDK 为 `6.1.0(23)`，目标 SDK 为 `26.0.0`。
+沐芳是趣智校园的第三方客户端，使用 ArkTS、ArkUI、Network Kit 和 Scan Kit。当前源码版本为 `4.1.5 (4001005)`。工程的兼容 SDK 为 `6.1.0(23)`，目标 SDK 为 `26.0.0`。
 
 [仓库总览](../README.md) · [项目介绍](https://nebularive.top/project-qzxy-hotwater.php) · [Gitee Releases](https://gitee.com/Solbrilo/quzhi-campus-third-party/releases)
 
@@ -93,7 +93,7 @@ $hvigor = Join-Path $deveco 'tools\hvigor\bin\hvigorw.js'
 entry/build/default/outputs/default/entry-default-signed.hap
 ```
 
-本地测试覆盖登录、校园数据、主题、反馈、服务卡片和余额结算等逻辑。Gitee 正式发布时，标签使用 `v4.1.4`，附件命名为 `hotwater-harmony-v4.1.4.hap`。
+本地测试覆盖登录、校园数据、主题、反馈、服务卡片和余额结算等逻辑。Gitee 正式发布时，标签使用 `v4.1.5`，附件命名为 `hotwater-harmony-v4.1.5.hap`。
 
 ## 已知边界
 

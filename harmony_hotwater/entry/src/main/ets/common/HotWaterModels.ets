@@ -112,6 +112,11 @@ export class PendingSettlement {
   balanceFallbackEligible: boolean = false
   closeConfirmed: boolean = false
 
+  static blocksLogout(orderNo: string, session: UsageSession | null, pending: PendingSettlement[]): boolean {
+    return orderNo.trim().length > 0 || session !== null ||
+      pending.some((item: PendingSettlement) => !item.closeConfirmed)
+  }
+
   shouldBlockOpen(nowMillis: number, maxAgeMillis: number): boolean {
     if (this.closeConfirmed || this.confirmedConsumptionYuan >= 0 ||
       this.orderNo.length === 0 || this.endedAtMillis <= 0 || maxAgeMillis <= 0) {

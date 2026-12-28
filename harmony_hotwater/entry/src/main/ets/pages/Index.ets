@@ -1105,11 +1105,13 @@ struct Index {
   }
 
   private async logout(): Promise<void> {
-    if (!this.store || this.configReloading || this.busy || this.refreshingBalance) return
+    if (!this.repository || this.configReloading || this.busy || this.refreshingBalance) return
     this.configReloading = true
     try {
-      if (!await this.store.logout()) {
-        this.getUIContext().getPromptAction().showToast({ message: '请先关水并等待账单同步完成' })
+      if (!await this.repository.logout()) {
+        this.getUIContext().getPromptAction().showToast({
+          message: this.hasCachedOrder ? '正在用水，请先关水再退出' : '暂未确认关水，请联网刷新用水状态后再试'
+        })
         return
       }
       this.postCloseRefreshGeneration++
@@ -1121,10 +1123,15 @@ struct Index {
       this.applySnapshot(this.placeholderSnapshot(config))
       RecentDiagnostics.clear()
       this.liveStatus = '已退出登录'
+      this.getUIContext().getPromptAction().showToast({ message: '已退出登录' })
       await WaterFeedback.cancel()
       await WaterFeedback.cards(new FormState(), true)
     } catch (error) {
-      this.getUIContext().getPromptAction().showToast({ message: '退出登录失败，请重试' })
+      if (HotWaterPayload.isCredentialExpiredError(error)) {
+        await this.handleCredentialExpired()
+        return
+      }
+      this.getUIContext().getPromptAction().showToast({ message: '退出登录失败，请稍后重试' })
     } finally {
       this.configReloading = false
     }

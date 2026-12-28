@@ -181,6 +181,16 @@ export default function localUnitTest() {
       expect(firstCleanupCount).assertEqual(1);
       expect(secondCleanupCount).assertEqual(1);
     });
+    it('allowsLogoutAfterConfirmedCloseEvenWhileBalanceIsPending', 0, () => {
+      const item = new PendingSettlement()
+      item.closeConfirmed = true
+      expect(PendingSettlement.blocksLogout('', null, [item])).assertFalse()
+      expect(PendingSettlement.blocksLogout('', null, [])).assertFalse()
+      expect(PendingSettlement.blocksLogout('active', null, [item])).assertTrue()
+      expect(PendingSettlement.blocksLogout('', new UsageSession(), [item])).assertTrue()
+      expect(PendingSettlement.blocksLogout('', null, [item, new PendingSettlement()])).assertTrue()
+    })
+
     it('keepsRuntimeIdentityWhenOnlyTheLoginCredentialRotates', 0, () => {
       const before = new HotWaterConfig();
       before.projectId = 3;

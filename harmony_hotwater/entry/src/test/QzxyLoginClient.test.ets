@@ -12,6 +12,13 @@ export default function qzxyLoginClientTest() {
       expect(QzxyLoginClient.formatPasswordDigest(abcMd5)).assertEqual('7D28E17F72')
     })
 
+    it('formatsOnlyTheSuppliedDigestViewAtANonzeroOffset', 0, () => {
+      const storage = new Uint8Array(64)
+      const digest = storage.subarray(37, 53)
+      digest.set([0x00, 0xAF, 0x12, 0xBC, 0x03], 11)
+      expect(QzxyLoginClient.formatPasswordDigest(digest)).assertEqual('00AF12BC03')
+    })
+
     it('buildsRequestBodyLikeOfficialClient', 0, () => {
       expect(QzxyLoginClient.buildRequestBodyWithPasswordToken(
         ' 13800138000 ',
@@ -30,6 +37,27 @@ export default function qzxyLoginClientTest() {
           '{"success":true,"errorCode":401,"errorMessage":"用户名或密码不正确"}'
         )
       }).assertThrowError('用户名或密码不正确（错误码 401）')
+    })
+
+    it('restoresAnAccountAfterLogoutWithoutOldPhoneOrDevice', 0, () => {
+      const result = QzxyLoginClient.parseResponse(200,
+        '{"success":"true","errorCode":"0","data":{"userId":2,"loginCode":"new-code",' +
+        '"userAccount":{"projectId":3,"accountId":4}}}', '13800138000')
+      const restored = result.mergeInto(new HotWaterConfig())
+      expect(restored.hasAccount()).assertTrue()
+      expect(restored.telephone).assertEqual('13800138000')
+      expect(restored.isComplete()).assertFalse()
+    })
+
+    it('rejectsFalseOrMalformedLoginStatusEvenWithAccountFields', 0, () => {
+      const fields = ',"message":"拒绝登录","data":{"userId":2,"loginCode":"sample",' +
+        '"userAccount":{"projectId":3,"accountId":4}}}'
+      for (const status of ['"success":"false"', '"success":"true","errorCode":false',
+        '"success":"true","errorCode":"invalid"']) {
+        expect(() => {
+          QzxyLoginClient.parseResponse(200, '{' + status + fields, '13800138000')
+        }).assertThrowError('拒绝登录')
+      }
     })
 
     it('parsesLoginResponseAndKeepsSameAccountDeviceCode', 0, () => {
@@ -82,6 +110,27 @@ export default function qzxyLoginClientTest() {
         )
       }).assertThrowError('账号已被锁定（错误码 403）')
       expect(QzxyLoginClient.displayError(new Error('连接超时'))).assertEqual('连接超时')
+    })
+
+    it('acceptsAnOmittedTelephoneOnlyWithAValidRequestedPhone', 0, () => {
+      const body = '{"success":true,"data":{"userId":2,"loginCode":"sample","userAccount":{"projectId":3,"accountId":4}}}'
+      expect(QzxyLoginClient.parseResponse(200, body, '13800138000').auth.telephone).assertEqual('13800138000')
+      expect(() => {
+        QzxyLoginClient.parseResponse(200, body, 'invalid')
+      }).assertThrowError('趣智校园登录响应缺少项目、账户或登录凭据。')
+    })
+
+    it('boundsAStalledRequestAndAllowsTheNextLogin', 0, async () => {
+      const stalled = new Promise<number>((resolve) => { setTimeout(() => resolve(1), 50) })
+      let message = ''
+      try {
+        await QzxyLoginClient.bounded(stalled, 5, '请求超时')
+      } catch (error) {
+        message = QzxyLoginClient.displayError(error)
+      }
+      expect(message).assertEqual('请求超时')
+      expect(await QzxyLoginClient.bounded(Promise.resolve(2), 500, '请求超时')).assertEqual(2)
+      expect(await stalled).assertEqual(1)
     })
 
     it('reportsHttpStatusWhenTheErrorBodyIsNotJson', 0, () => {
